@@ -8,3 +8,16 @@ pub fn validate_project_name(name: &str) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_project_name_bounds() {
+        assert!(validate_project_name("").is_err());
+        assert!(validate_project_name("   ").is_err());
+        assert!(validate_project_name(&"p".repeat(121)).is_err());
+        assert!(validate_project_name("Thesis Prototype").is_ok());
+    }
+}

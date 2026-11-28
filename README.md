@@ -6,15 +6,16 @@ The app is built with Flutter, Material 3, Riverpod, and GoRouter. SQLite is the
 
 ## Current features
 
-- Create, edit, and soft-delete tasks locally.
-- Set task status, priority, and due date.
-- Review tasks assigned to the local user.
-- View dashboard totals backed by SQLite.
+- Manage multiple local workspaces (create, switch, rename, delete) without an account.
+- Manage local workspace members and roles, and assign tasks to teammates.
+- Create, edit, archive, and delete projects with icons, priorities, deadlines, and completion progress.
+- Create, edit, duplicate, and soft-delete tasks with status, priority, due date, project, and assignees.
+- Switch between **List**, **Board** (Kanban drag-and-drop), and **Table** task views with search and status/priority filters.
+- View a SQLite-backed Dashboard with totals, completion progress, upcoming deadlines, and recently updated tasks.
+- Configure optional Supabase connection details in Settings, or reset local data.
 - Use responsive navigation and system light/dark themes.
-- Open Settings in a right-side panel, save Supabase project configuration, and test the Auth endpoint.
-- Delete local app data after confirming in a dialog.
 
-Project management, the remaining task views, and cloud synchronization are still in development.
+Calendar view, subtasks/comments/activity history, and cloud synchronization are planned for upcoming phases.
 
 ## Run locally
 
@@ -22,6 +23,10 @@ Project management, the remaining task views, and cloud synchronization are stil
 2. Run `flutter pub get` from the repository root.
 3. On Linux, install SQLite development libraries for the FFI backend.
 4. Run `flutter run -d <device>`.
+
+To run automated tests:
+- `flutter test`
+- `cargo test`
 
 To regenerate Rust bindings, install Flutter Rust Bridge codegen and run `flutter_rust_bridge_codegen generate` from the repository root.
 

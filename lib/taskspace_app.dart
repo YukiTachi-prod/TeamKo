@@ -4,7 +4,10 @@ import 'package:go_router/go_router.dart';
 
 import 'ui/app_shell.dart';
 import 'ui/dashboard_page.dart';
+import 'ui/members_page.dart';
 import 'ui/placeholder_page.dart';
+import 'ui/project_detail_page.dart';
+import 'ui/projects_page.dart';
 import 'ui/task_list_page.dart';
 import 'ui/theme.dart';
 
@@ -21,10 +24,12 @@ final _router = GoRouter(
         ),
         GoRoute(
           path: '/projects',
-          builder: (context, state) => const PlaceholderPage(
-            title: 'Projects',
-            description: 'Create a project to organize related work.',
-            icon: Icons.folder_open_rounded,
+          builder: (context, state) => const ProjectsPage(),
+        ),
+        GoRoute(
+          path: '/projects/:projectId',
+          builder: (context, state) => ProjectDetailPage(
+            projectId: state.pathParameters['projectId']!,
           ),
         ),
         GoRoute(
@@ -37,11 +42,7 @@ final _router = GoRouter(
         ),
         GoRoute(
           path: '/members',
-          builder: (context, state) => const PlaceholderPage(
-            title: 'Members',
-            description: 'Workspace members and local collaborators.',
-            icon: Icons.group_outlined,
-          ),
+          builder: (context, state) => const MembersPage(),
         ),
       ],
     ),

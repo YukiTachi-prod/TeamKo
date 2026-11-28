@@ -391,9 +391,8 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     await preferences.remove(_urlKey);
     await preferences.remove(_publicKey);
     await preferences.remove(_lastConnectionKey);
-    ref.invalidate(dashboardSummaryProvider);
-    ref.invalidate(taskListProvider(true));
-    ref.invalidate(taskListProvider(false));
+    ref.read(activeWorkspaceIdProvider.notifier).select(null);
+    invalidateWorkspaceData(ref);
     if (mounted) {
       setState(() {
         _urlController.clear();
