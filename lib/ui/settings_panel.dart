@@ -1,0 +1,414 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../data/local_database.dart';
+
+class SettingsPanel extends ConsumerStatefulWidget {
+  const SettingsPanel({super.key});
+
+  @override
+  ConsumerState<SettingsPanel> createState() => _SettingsPanelState();
+}
+
+class _SettingsPanelState extends ConsumerState<SettingsPanel> {
+  static const _urlKey = 'supabase_project_url';
+  static const _publicKey = 'supabase_public_key';
+  static const _lastConnectionKey = 'supabase_last_connection_check';
+
+  final _urlController = TextEditingController();
+  final _publicKeyController = TextEditingController();
+  bool _loading = true;
+  bool _saving = false;
+  bool _checkingConnection = false;
+  bool _showPublicKey = false;
+  String? _connectionMessage;
+  DateTime? _lastSuccessfulCheck;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedSettings();
+  }
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _publicKeyController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSavedSettings() async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _urlController.text = preferences.getString(_urlKey) ?? '';
+      _publicKeyController.text = preferences.getString(_publicKey) ?? '';
+      final lastCheck = preferences.getString(_lastConnectionKey);
+      _lastSuccessfulCheck = lastCheck == null
+          ? null
+          : DateTime.tryParse(lastCheck);
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 16, 14, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Settings',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close settings',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: Theme.of(context).dividerColor),
+          if (_loading)
+            const Expanded(child: Center(child: CircularProgressIndicator()))
+          else
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(22, 22, 22, 28),
+                children: [
+                  Text(
+                    'Cloud & synchronization',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Add your Supabase project details to prepare this workspace for collaboration.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  TextField(
+                    controller: _urlController,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Supabase project URL',
+                      hintText: 'https://your-project.supabase.co',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _publicKeyController,
+                    obscureText: !_showPublicKey,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(
+                      labelText: 'Public client key',
+                      helperText:
+                          'Use an sb_publishable key or legacy anon key.',
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        tooltip: _showPublicKey ? 'Hide key' : 'Show key',
+                        onPressed: () =>
+                            setState(() => _showPublicKey = !_showPublicKey),
+                        icon: Icon(
+                          _showPublicKey
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton(
+                        onPressed: _saving ? null : _saveConfiguration,
+                        child: Text(_saving ? 'Saving…' : 'Save configuration'),
+                      ),
+                      OutlinedButton(
+                        onPressed: _checkingConnection ? null : _testConnection,
+                        child: Text(
+                          _checkingConnection ? 'Checking…' : 'Test connection',
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_connectionMessage != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _connectionMessage!,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color:
+                            (_connectionMessage!.startsWith(
+                                  'Connection check passed',
+                                ) ||
+                                _connectionMessage!.startsWith(
+                                  'Configuration saved',
+                                ) ||
+                                _connectionMessage!.startsWith(
+                                  'Connection configuration cleared',
+                                ))
+                            ? colors.primary
+                            : colors.error,
+                      ),
+                    ),
+                  ],
+                  if (_lastSuccessfulCheck != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Last successful connection check: ${MaterialLocalizations.of(context).formatMediumDate(_lastSuccessfulCheck!.toLocal())}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: _saving ? null : _disconnect,
+                      child: const Text('Disconnect and clear configuration'),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Divider(color: Theme.of(context).dividerColor),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Local data',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Remove local workspaces, projects, tasks, and saved connection details from this device.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: _saving ? null : _confirmDeleteData,
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      label: const Text('Delete data'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: colors.error,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveConfiguration() async {
+    final url = _urlController.text.trim();
+    final publicKey = _publicKeyController.text.trim();
+    if (url.isEmpty && publicKey.isEmpty) {
+      await _disconnect();
+      return;
+    }
+    final error = _configurationError(url, publicKey);
+    if (error != null) {
+      _showMessage(error);
+      return;
+    }
+
+    setState(() => _saving = true);
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_urlKey, url);
+    await preferences.setString(_publicKey, publicKey);
+    if (mounted) {
+      setState(() {
+        _saving = false;
+        _connectionMessage = 'Configuration saved on this device.';
+      });
+    }
+  }
+
+  Future<void> _testConnection() async {
+    final url = _urlController.text.trim();
+    final publicKey = _publicKeyController.text.trim();
+    final error = _configurationError(url, publicKey);
+    if (error != null) {
+      _showMessage(error);
+      return;
+    }
+
+    setState(() {
+      _checkingConnection = true;
+      _connectionMessage = null;
+    });
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final projectUri = Uri.parse(url);
+      final request = await client
+          .getUrl(projectUri.resolve('/auth/v1/health'))
+          .timeout(const Duration(seconds: 10));
+      request.headers.set('apikey', publicKey);
+      final response = await request.close().timeout(
+        const Duration(seconds: 10),
+      );
+      await response.drain<void>();
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final now = DateTime.now();
+        final preferences = await SharedPreferences.getInstance();
+        await preferences.setString(
+          _lastConnectionKey,
+          now.toUtc().toIso8601String(),
+        );
+        if (mounted) {
+          setState(() {
+            _lastSuccessfulCheck = now;
+            _connectionMessage = 'Connection check passed.';
+          });
+        }
+      } else if (mounted) {
+        setState(
+          () => _connectionMessage =
+              'Connection check returned HTTP ${response.statusCode}.',
+        );
+      }
+    } on SocketException {
+      if (mounted) {
+        setState(
+          () => _connectionMessage = 'Could not reach this Supabase project.',
+        );
+      }
+    } on HttpException {
+      if (mounted) {
+        setState(
+          () => _connectionMessage = 'The project returned a network error.',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _connectionMessage =
+              'Connection check failed. Check the URL and try again.',
+        );
+      }
+    } finally {
+      client.close(force: true);
+      if (mounted) setState(() => _checkingConnection = false);
+    }
+  }
+
+  String? _configurationError(String url, String publicKey) {
+    final uri = Uri.tryParse(url);
+    final localHost = uri?.host == 'localhost' || uri?.host == '127.0.0.1';
+    if (uri == null ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'https' && !(uri.scheme == 'http' && localHost))) {
+      return 'Enter a valid HTTPS project URL. HTTP is allowed only for localhost.';
+    }
+    if (publicKey.isEmpty) return 'Enter a public client key.';
+    if (publicKey.startsWith('sb_secret_')) {
+      return 'Secret keys cannot be used in the app. Enter a publishable key.';
+    }
+    final segments = publicKey.split('.');
+    if (segments.length > 1) {
+      try {
+        final payload = jsonDecode(
+          utf8.decode(base64Url.decode(base64Url.normalize(segments[1]))),
+        );
+        if (payload is Map && payload['role'] == 'service_role') {
+          return 'Service-role keys cannot be used in the app. Enter a public anon key.';
+        }
+      } on FormatException {
+        // New publishable keys are opaque strings and are not JWTs.
+      }
+    }
+    return null;
+  }
+
+  Future<void> _disconnect() async {
+    setState(() => _saving = true);
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.remove(_urlKey);
+    await preferences.remove(_publicKey);
+    await preferences.remove(_lastConnectionKey);
+    if (mounted) {
+      setState(() {
+        _urlController.clear();
+        _publicKeyController.clear();
+        _lastSuccessfulCheck = null;
+        _connectionMessage = 'Connection configuration cleared.';
+        _saving = false;
+      });
+    }
+  }
+
+  Future<void> _confirmDeleteData() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete local data?'),
+        content: const Text(
+          'This permanently removes your local workspaces, projects, tasks, comments, and saved Supabase configuration.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.onError,
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+            child: const Text('Delete data'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _saving = true);
+    await ref.read(localDatabaseProvider).clearLocalData();
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.remove(_urlKey);
+    await preferences.remove(_publicKey);
+    await preferences.remove(_lastConnectionKey);
+    ref.invalidate(dashboardSummaryProvider);
+    ref.invalidate(taskListProvider(true));
+    ref.invalidate(taskListProvider(false));
+    if (mounted) {
+      setState(() {
+        _urlController.clear();
+        _publicKeyController.clear();
+        _lastSuccessfulCheck = null;
+        _connectionMessage = null;
+        _saving = false;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Local data deleted.')));
+    }
+  }
+
+  void _showMessage(String message) {
+    setState(() => _connectionMessage = message);
+  }
+}

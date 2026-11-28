@@ -1,0 +1,5 @@
+rust_input: crate::api
+rust_root: rust
+dart_output: lib/src/rust
+type_64bit_int: true
+default_dart_async: true
