@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/local_database.dart';
+import 'flat_components.dart';
+import 'theme.dart';
 
 class SettingsPanel extends ConsumerStatefulWidget {
   const SettingsPanel({super.key});
@@ -57,12 +59,16 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final p = context.palette;
+    final appearance = ref.watch(appearanceProvider);
+    final selectedAccent =
+        appearance.customAccent ?? TaskspaceTheme.accentPresets.first;
+
     return SafeArea(
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(22, 16, 14, 12),
+            padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
             child: Row(
               children: [
                 Expanded(
@@ -79,136 +85,243 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
               ],
             ),
           ),
-          Divider(height: 1, color: Theme.of(context).dividerColor),
+          Divider(height: 1, color: p.border),
           if (_loading)
             const Expanded(child: Center(child: CircularProgressIndicator()))
           else
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(22, 22, 22, 28),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
                 children: [
-                  Text(
-                    'Cloud & synchronization',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Add your Supabase project details to prepare this workspace for collaboration.',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  TextField(
-                    controller: _urlController,
-                    keyboardType: TextInputType.url,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Supabase project URL',
-                      hintText: 'https://your-project.supabase.co',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _publicKeyController,
-                    obscureText: !_showPublicKey,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: InputDecoration(
-                      labelText: 'Public client key',
-                      helperText:
-                          'Use an sb_publishable key or legacy anon key.',
-                      border: const OutlineInputBorder(),
-                      suffixIcon: IconButton(
-                        tooltip: _showPublicKey ? 'Hide key' : 'Show key',
-                        onPressed: () =>
-                            setState(() => _showPublicKey = !_showPublicKey),
-                        icon: Icon(
-                          _showPublicKey
-                              ? Icons.visibility_off_outlined
-                              : Icons.visibility_outlined,
+                  FlatCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Appearance',
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton(
-                        onPressed: _saving ? null : _saveConfiguration,
-                        child: Text(_saving ? 'Saving…' : 'Save configuration'),
-                      ),
-                      OutlinedButton(
-                        onPressed: _checkingConnection ? null : _testConnection,
-                        child: Text(
-                          _checkingConnection ? 'Checking…' : 'Test connection',
+                        const SizedBox(height: 12),
+                        SegmentedButton<ThemeMode>(
+                          showSelectedIcon: false,
+                          selected: {appearance.themeMode},
+                          onSelectionChanged: (set) => ref
+                              .read(appearanceProvider.notifier)
+                              .setThemeMode(set.first),
+                          segments: const [
+                            ButtonSegment(
+                              value: ThemeMode.system,
+                              label: Text('System'),
+                            ),
+                            ButtonSegment(
+                              value: ThemeMode.light,
+                              label: Text('Light'),
+                            ),
+                            ButtonSegment(
+                              value: ThemeMode.dark,
+                              label: Text('Dark'),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                  if (_connectionMessage != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      _connectionMessage!,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color:
-                            (_connectionMessage!.startsWith(
-                                  'Connection check passed',
-                                ) ||
-                                _connectionMessage!.startsWith(
-                                  'Configuration saved',
-                                ) ||
-                                _connectionMessage!.startsWith(
-                                  'Connection configuration cleared',
-                                ))
-                            ? colors.primary
-                            : colors.error,
-                      ),
-                    ),
-                  ],
-                  if (_lastSuccessfulCheck != null) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'Last successful connection check: ${MaterialLocalizations.of(context).formatMediumDate(_lastSuccessfulCheck!.toLocal())}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: _saving ? null : _disconnect,
-                      child: const Text('Disconnect and clear configuration'),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Divider(color: Theme.of(context).dividerColor),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Local data',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Remove local workspaces, projects, tasks, and saved connection details from this device.',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
+                        const SizedBox(height: 16),
+                        Text(
+                          'Accent color',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            for (
+                              var i = 0;
+                              i < TaskspaceTheme.accentPresets.length;
+                              i++
+                            )
+                              Builder(
+                                builder: (context) {
+                                  final swatch =
+                                      TaskspaceTheme.accentPresets[i];
+                                  final isSelected =
+                                      selectedAccent.toARGB32() ==
+                                      swatch.toARGB32();
+                                  return GestureDetector(
+                                    onTap: () => ref
+                                        .read(appearanceProvider.notifier)
+                                        .setAccent(i == 0 ? null : swatch),
+                                    child: Container(
+                                      width: 32,
+                                      height: 32,
+                                      decoration: BoxDecoration(
+                                        color: swatch,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: isSelected
+                                            ? Border.all(
+                                                color: p.textPrimary,
+                                                width: 2,
+                                              )
+                                            : null,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: isSelected
+                                          ? Icon(
+                                              Icons.check_rounded,
+                                              size: 16,
+                                              color: TaskspaceTheme
+                                                  .contrastForeground(swatch),
+                                            )
+                                          : null,
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: _saving ? null : _confirmDeleteData,
-                      icon: const Icon(Icons.delete_outline_rounded),
-                      label: const Text('Delete data'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: colors.error,
-                      ),
+                  FlatCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Cloud & synchronization',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Add your Supabase project details to prepare this workspace for collaboration.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _urlController,
+                          keyboardType: TextInputType.url,
+                          autocorrect: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Supabase project URL',
+                            hintText: 'https://your-project.supabase.co',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _publicKeyController,
+                          obscureText: !_showPublicKey,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: InputDecoration(
+                            labelText: 'Public client key',
+                            helperText:
+                                'Use an sb_publishable key or legacy anon key.',
+                            suffixIcon: IconButton(
+                              tooltip: _showPublicKey ? 'Hide key' : 'Show key',
+                              onPressed: () => setState(
+                                () => _showPublicKey = !_showPublicKey,
+                              ),
+                              icon: Icon(
+                                _showPublicKey
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton(
+                              onPressed: _saving ? null : _saveConfiguration,
+                              child: Text(
+                                _saving ? 'Saving…' : 'Save configuration',
+                              ),
+                            ),
+                            OutlinedButton(
+                              onPressed: _checkingConnection
+                                  ? null
+                                  : _testConnection,
+                              child: Text(
+                                _checkingConnection
+                                    ? 'Checking…'
+                                    : 'Test connection',
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_connectionMessage != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            _connectionMessage!,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(
+                                  color:
+                                      (_connectionMessage!.startsWith(
+                                            'Connection check passed',
+                                          ) ||
+                                          _connectionMessage!.startsWith(
+                                            'Configuration saved',
+                                          ) ||
+                                          _connectionMessage!.startsWith(
+                                            'Connection configuration cleared',
+                                          ))
+                                      ? p.positive
+                                      : p.negative,
+                                ),
+                          ),
+                        ],
+                        if (_lastSuccessfulCheck != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            'Last successful check: ${MaterialLocalizations.of(context).formatMediumDate(_lastSuccessfulCheck!.toLocal())}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton(
+                            onPressed: _saving ? null : _disconnect,
+                            child: const Text(
+                              'Disconnect and clear configuration',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FlatCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Local data',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Remove local workspaces, projects, tasks, and saved connection details from this device.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: _saving ? null : _confirmDeleteData,
+                            icon: const Icon(Icons.delete_outline_rounded),
+                            label: const Text('Delete data'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: p.negative,
+                              side: BorderSide(color: p.tint(p.negative)),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],

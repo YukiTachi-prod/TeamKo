@@ -8,6 +8,7 @@ class TaskEditorDialog extends ConsumerStatefulWidget {
     this.task,
     this.initialProjectId,
     this.initialStatus,
+    this.initialDueAt,
     required this.onSaved,
     super.key,
   });
@@ -15,6 +16,7 @@ class TaskEditorDialog extends ConsumerStatefulWidget {
   final TaskRecord? task;
   final String? initialProjectId;
   final String? initialStatus;
+  final DateTime? initialDueAt;
   final VoidCallback onSaved;
 
   @override
@@ -34,15 +36,19 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
   String? _projectId;
   DateTime? _dueAt;
   Set<String>? _selectedAssigneeIds;
+  late Set<String> _selectedTagIds;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _dueAt = widget.task?.dueAt;
+    _dueAt = widget.task?.dueAt ?? widget.initialDueAt;
     _projectId = widget.task?.projectId ?? widget.initialProjectId;
     if (widget.task != null) {
       _selectedAssigneeIds = widget.task!.assigneeIds.toSet();
+      _selectedTagIds = widget.task!.tags.map((t) => t.id).toSet();
+    } else {
+      _selectedTagIds = <String>{};
     }
   }
 
@@ -58,6 +64,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
     final isEditing = widget.task != null;
     final projectsAsync = ref.watch(projectsProvider(false));
     final membersAsync = ref.watch(membersProvider);
+    final tagsAsync = ref.watch(tagsProvider);
     final colors = Theme.of(context).colorScheme;
 
     final projects = projectsAsync.asData?.value ?? const <ProjectRecord>[];
@@ -65,13 +72,15 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
         ? _projectId
         : null;
     final members = membersAsync.asData?.value ?? const <MemberRecord>[];
-    final selectedAssignees = _selectedAssigneeIds ??
+    final tags = tagsAsync.asData?.value ?? const <TagRecord>[];
+    final selectedAssignees =
+        _selectedAssigneeIds ??
         (members.isNotEmpty ? {members.first.userId} : <String>{});
 
     return AlertDialog(
       title: Text(isEditing ? 'Edit task' : 'New task'),
       content: SizedBox(
-        width: 480,
+        width: 490,
         child: Form(
           key: _formKey,
           child: SingleChildScrollView(
@@ -86,7 +95,6 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                   decoration: const InputDecoration(
                     labelText: 'Task name',
                     hintText: 'What needs to get done?',
-                    border: OutlineInputBorder(),
                   ),
                   validator: (value) {
                     if (value == null || value.trim().isEmpty) {
@@ -103,7 +111,6 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                   decoration: const InputDecoration(
                     labelText: 'Description',
                     alignLabelWithHint: true,
-                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -114,7 +121,6 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                         initialValue: _status,
                         decoration: const InputDecoration(
                           labelText: 'Status',
-                          border: OutlineInputBorder(),
                         ),
                         items: kTaskStatuses
                             .map(
@@ -133,7 +139,6 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                         initialValue: _priority,
                         decoration: const InputDecoration(
                           labelText: 'Priority',
-                          border: OutlineInputBorder(),
                         ),
                         items: kPriorities
                             .map(
@@ -154,7 +159,6 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                   initialValue: validProjectId,
                   decoration: const InputDecoration(
                     labelText: 'Project',
-                    border: OutlineInputBorder(),
                   ),
                   items: [
                     const DropdownMenuItem<String?>(
@@ -207,7 +211,55 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                     }).toList(),
                   ),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Text(
+                      'Tags',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _createTag,
+                      icon: const Icon(Icons.add_rounded, size: 16),
+                      label: const Text('New tag'),
+                    ),
+                  ],
+                ),
+                if (tags.isNotEmpty)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: tags.map((tag) {
+                      final isSelected = _selectedTagIds.contains(tag.id);
+                      return FilterChip(
+                        selected: isSelected,
+                        label: Text('#${tag.name}'),
+                        onSelected: (selected) {
+                          setState(() {
+                            if (selected) {
+                              _selectedTagIds.add(tag.id);
+                            } else {
+                              _selectedTagIds.remove(tag.id);
+                            }
+                          });
+                        },
+                      );
+                    }).toList(),
+                  )
+                else
+                  Text(
+                    'No tags yet.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                const SizedBox(height: 14),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton.icon(
@@ -249,6 +301,50 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
     );
   }
 
+  Future<void> _createTag() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String?>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('New tag'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 40,
+          decoration: const InputDecoration(
+            labelText: 'Tag name',
+            hintText: 'e.g. research, chapter-1, review',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (v) => Navigator.of(context).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.trim().isEmpty) return;
+    final workspace = await ref.read(currentWorkspaceProvider.future);
+    final existingCount = (ref.read(tagsProvider).asData?.value ?? const [])
+        .length;
+    final color = kTagColorHexes[existingCount % kTagColorHexes.length];
+    final created = await ref
+        .read(localDatabaseProvider)
+        .createTag(workspaceId: workspace.id, name: name, color: color);
+    ref.invalidate(tagsProvider);
+    if (mounted) {
+      setState(() => _selectedTagIds.add(created.id));
+    }
+  }
+
   Future<void> _selectDueDate() async {
     final now = DateTime.now();
     final date = await showDatePicker(
@@ -277,6 +373,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
           priority: _priority,
           dueAt: _dueAt,
           assigneeIds: assigneeIds.toList(),
+          tagIds: _selectedTagIds.toList(),
         );
       } else {
         await database.updateTask(
@@ -289,6 +386,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
           priority: _priority,
           dueAt: _dueAt,
           assigneeIds: assigneeIds.toList(),
+          tagIds: _selectedTagIds.toList(),
         );
       }
       widget.onSaved();

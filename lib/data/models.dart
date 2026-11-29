@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 class WorkspaceRecord {
   const WorkspaceRecord({
     required this.id,
@@ -12,6 +14,9 @@ class WorkspaceRecord {
   final String kind;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  bool get isOnline => kind == 'shared';
+  bool get isLocal => kind != 'shared';
 
   factory WorkspaceRecord.fromMap(Map<String, Object?> row) => WorkspaceRecord(
     id: row['id']! as String,
@@ -44,6 +49,210 @@ class MemberRecord {
     role: row['role']! as String,
     joinedAt: DateTime.parse(row['joined_at']! as String).toLocal(),
   );
+}
+
+class TagRecord {
+  const TagRecord({
+    required this.id,
+    required this.workspaceId,
+    required this.name,
+    this.color,
+  });
+
+  final String id;
+  final String workspaceId;
+  final String name;
+  final String? color;
+
+  factory TagRecord.fromMap(Map<String, Object?> row) => TagRecord(
+    id: row['id']! as String,
+    workspaceId: row['workspace_id']! as String,
+    name: row['name']! as String,
+    color: row['color'] as String?,
+  );
+}
+
+class TaskCommentRecord {
+  const TaskCommentRecord({
+    required this.id,
+    required this.taskId,
+    required this.authorId,
+    required this.authorName,
+    required this.body,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String taskId;
+  final String authorId;
+  final String authorName;
+  final String body;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  factory TaskCommentRecord.fromMap(Map<String, Object?> row) =>
+      TaskCommentRecord(
+        id: row['id']! as String,
+        taskId: row['task_id']! as String,
+        authorId: row['author_id']! as String,
+        authorName: (row['author_name'] as String?) ?? 'Member',
+        body: row['body']! as String,
+        createdAt: DateTime.parse(row['created_at']! as String).toLocal(),
+        updatedAt: DateTime.parse(row['updated_at']! as String).toLocal(),
+      );
+}
+
+class ActivityLogRecord {
+  const ActivityLogRecord({
+    required this.id,
+    required this.workspaceId,
+    required this.taskId,
+    required this.actorId,
+    required this.actorName,
+    required this.action,
+    required this.details,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String workspaceId;
+  final String? taskId;
+  final String? actorId;
+  final String actorName;
+  final String action;
+  final Map<String, Object?> details;
+  final DateTime createdAt;
+
+  factory ActivityLogRecord.fromMap(Map<String, Object?> row) {
+    Map<String, Object?> parsed = const {};
+    final raw = row['details_json'] as String?;
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          parsed = decoded;
+        }
+      } catch (_) {}
+    }
+    return ActivityLogRecord(
+      id: row['id']! as String,
+      workspaceId: row['workspace_id']! as String,
+      taskId: row['task_id'] as String?,
+      actorId: row['actor_id'] as String?,
+      actorName: (row['actor_name'] as String?) ?? 'System',
+      action: row['action']! as String,
+      details: parsed,
+      createdAt: DateTime.parse(row['created_at']! as String).toLocal(),
+    );
+  }
+
+  String describe() {
+    switch (action) {
+      case 'created':
+        return '$actorName created this task';
+      case 'duplicated':
+        return '$actorName duplicated this task';
+      case 'status_changed':
+        final from = details['from'] as String?;
+        final to = details['to'] as String?;
+        if (from != null && to != null) {
+          return '$actorName moved status from ${taskStatusLabel(from)} to ${taskStatusLabel(to)}';
+        }
+        return '$actorName updated task status';
+      case 'due_date_changed':
+        final to = details['to'] as String?;
+        if (to == null || to.isEmpty) {
+          return '$actorName cleared the due date';
+        }
+        return '$actorName changed the due date';
+      case 'updated':
+        final fields = (details['fields'] as List?)?.cast<String>() ?? const [];
+        if (fields.isNotEmpty) {
+          return '$actorName updated ${fields.join(', ')}';
+        }
+        return '$actorName edited this task';
+      case 'subtask_added':
+        final title = details['title'] as String?;
+        return title != null
+            ? '$actorName added subtask “$title”'
+            : '$actorName added a subtask';
+      case 'subtask_completed':
+        final title = details['title'] as String?;
+        return title != null
+            ? '$actorName completed subtask “$title”'
+            : '$actorName completed a subtask';
+      case 'subtask_reopened':
+        final title = details['title'] as String?;
+        return title != null
+            ? '$actorName reopened subtask “$title”'
+            : '$actorName reopened a subtask';
+      case 'subtask_deleted':
+        final title = details['title'] as String?;
+        return title != null
+            ? '$actorName removed subtask “$title”'
+            : '$actorName removed a subtask';
+      case 'comment_added':
+        return '$actorName commented';
+      case 'tag_added':
+        final tag = details['tag'] as String?;
+        return tag != null
+            ? '$actorName added tag #$tag'
+            : '$actorName added a tag';
+      case 'tag_removed':
+        final tag = details['tag'] as String?;
+        return tag != null
+            ? '$actorName removed tag #$tag'
+            : '$actorName removed a tag';
+      default:
+        return '$actorName performed $action';
+    }
+  }
+}
+
+class SavedViewRecord {
+  const SavedViewRecord({
+    required this.id,
+    required this.workspaceId,
+    required this.name,
+    required this.viewMode,
+    required this.filters,
+    required this.sortBy,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String workspaceId;
+  final String name;
+  final String viewMode;
+  final Map<String, Object?> filters;
+  final String sortBy;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  factory SavedViewRecord.fromMap(Map<String, Object?> row) {
+    Map<String, Object?> parsed = const {};
+    final raw = row['filter_json'] as String?;
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          parsed = decoded;
+        }
+      } catch (_) {}
+    }
+    return SavedViewRecord(
+      id: row['id']! as String,
+      workspaceId: row['workspace_id']! as String,
+      name: row['name']! as String,
+      viewMode: row['view_mode']! as String,
+      filters: parsed,
+      sortBy: row['sort_by']! as String,
+      createdAt: DateTime.parse(row['created_at']! as String).toLocal(),
+      updatedAt: DateTime.parse(row['updated_at']! as String).toLocal(),
+    );
+  }
 }
 
 class ProjectRecord {
@@ -103,6 +312,7 @@ class TaskRecord {
     required this.workspaceId,
     required this.projectId,
     required this.projectName,
+    this.parentTaskId,
     required this.title,
     required this.description,
     required this.status,
@@ -112,12 +322,17 @@ class TaskRecord {
     required this.updatedAt,
     required this.assigneeIds,
     required this.assigneeNames,
+    this.tags = const [],
+    this.subtaskTotal = 0,
+    this.subtaskCompleted = 0,
+    this.commentCount = 0,
   });
 
   final String id;
   final String workspaceId;
   final String? projectId;
   final String? projectName;
+  final String? parentTaskId;
   final String title;
   final String description;
   final String status;
@@ -127,21 +342,38 @@ class TaskRecord {
   final DateTime updatedAt;
   final List<String> assigneeIds;
   final List<String> assigneeNames;
+  final List<TagRecord> tags;
+  final int subtaskTotal;
+  final int subtaskCompleted;
+  final int commentCount;
 
   bool get isOverdue =>
       status != 'completed' &&
       dueAt != null &&
       dueAt!.isBefore(DateTime.now());
 
+  bool get isDueToday {
+    if (dueAt == null) return false;
+    final now = DateTime.now();
+    return dueAt!.year == now.year &&
+        dueAt!.month == now.month &&
+        dueAt!.day == now.day;
+  }
+
   factory TaskRecord.fromMap(
     Map<String, Object?> row, {
     List<String> assigneeIds = const [],
     List<String> assigneeNames = const [],
+    List<TagRecord> tags = const [],
+    int subtaskTotal = 0,
+    int subtaskCompleted = 0,
+    int commentCount = 0,
   }) => TaskRecord(
     id: row['id']! as String,
     workspaceId: row['workspace_id']! as String,
     projectId: row['project_id'] as String?,
     projectName: row['project_name'] as String?,
+    parentTaskId: row['parent_task_id'] as String?,
     title: row['title']! as String,
     description: row['description']! as String,
     status: row['status']! as String,
@@ -153,6 +385,10 @@ class TaskRecord {
     updatedAt: DateTime.parse(row['updated_at']! as String).toLocal(),
     assigneeIds: assigneeIds,
     assigneeNames: assigneeNames,
+    tags: tags,
+    subtaskTotal: subtaskTotal,
+    subtaskCompleted: subtaskCompleted,
+    commentCount: commentCount,
   );
 }
 
@@ -213,6 +449,29 @@ const kProjectStatuses = ['active', 'paused', 'completed', 'archived'];
 
 const kMemberRoles = ['owner', 'administrator', 'member', 'viewer'];
 
+const kTaskSortOptions = [
+  'default',
+  'due_asc',
+  'due_desc',
+  'priority_desc',
+  'priority_asc',
+  'updated_desc',
+  'title_asc',
+];
+
+const kDeadlineFilters = ['overdue', 'today', 'upcoming', 'no_due_date'];
+
+const kTagColorHexes = [
+  '#3B82F6',
+  '#10B981',
+  '#F59E0B',
+  '#EC4899',
+  '#8B5CF6',
+  '#06B6D4',
+  '#EF4444',
+  '#64748B',
+];
+
 String taskStatusLabel(String status) => switch (status) {
   'todo' => 'To Do',
   'in_progress' => 'In Progress',
@@ -228,6 +487,13 @@ String priorityLabel(String priority) => switch (priority) {
   _ => 'Normal',
 };
 
+int priorityWeight(String priority) => switch (priority) {
+  'urgent' => 3,
+  'high' => 2,
+  'normal' => 1,
+  _ => 0,
+};
+
 String projectStatusLabel(String status) => switch (status) {
   'paused' => 'Paused',
   'completed' => 'Completed',
@@ -240,4 +506,22 @@ String memberRoleLabel(String role) => switch (role) {
   'administrator' => 'Administrator',
   'viewer' => 'Viewer',
   _ => 'Member',
+};
+
+String taskSortLabel(String sort) => switch (sort) {
+  'due_asc' => 'Due date (earliest)',
+  'due_desc' => 'Due date (latest)',
+  'priority_desc' => 'Priority (highest)',
+  'priority_asc' => 'Priority (lowest)',
+  'updated_desc' => 'Recently updated',
+  'title_asc' => 'Title (A–Z)',
+  _ => 'Default order',
+};
+
+String deadlineFilterLabel(String filter) => switch (filter) {
+  'overdue' => 'Overdue',
+  'today' => 'Due today',
+  'upcoming' => 'Next 7 days',
+  'no_due_date' => 'No due date',
+  _ => 'Any deadline',
 };

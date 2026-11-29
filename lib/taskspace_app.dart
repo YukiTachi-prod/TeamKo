@@ -3,9 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'ui/app_shell.dart';
+import 'ui/calendar_page.dart';
 import 'ui/dashboard_page.dart';
 import 'ui/members_page.dart';
-import 'ui/placeholder_page.dart';
 import 'ui/project_detail_page.dart';
 import 'ui/projects_page.dart';
 import 'ui/task_list_page.dart';
@@ -34,11 +34,7 @@ final _router = GoRouter(
         ),
         GoRoute(
           path: '/calendar',
-          builder: (context, state) => const PlaceholderPage(
-            title: 'Calendar',
-            description: 'Your task deadlines will appear on a calendar.',
-            icon: Icons.calendar_month_rounded,
-          ),
+          builder: (context, state) => const CalendarPage(),
         ),
         GoRoute(
           path: '/members',
@@ -53,12 +49,15 @@ class TaskspaceApp extends ConsumerWidget {
   const TaskspaceApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
-    title: 'TasKo',
-    debugShowCheckedModeBanner: false,
-    theme: TaskspaceTheme.light,
-    darkTheme: TaskspaceTheme.dark,
-    themeMode: ThemeMode.system,
-    routerConfig: _router,
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appearance = ref.watch(appearanceProvider);
+    return MaterialApp.router(
+      title: 'TasKo',
+      debugShowCheckedModeBanner: false,
+      theme: TaskspaceTheme.light(customAccent: appearance.customAccent),
+      darkTheme: TaskspaceTheme.dark(customAccent: appearance.customAccent),
+      themeMode: appearance.themeMode,
+      routerConfig: _router,
+    );
+  }
 }

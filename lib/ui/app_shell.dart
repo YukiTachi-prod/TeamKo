@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/local_database.dart';
+import 'flat_components.dart';
 import 'settings_panel.dart';
+import 'theme.dart';
 
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({required this.child, super.key});
@@ -34,23 +36,58 @@ class _AppShellState extends ConsumerState<AppShell> {
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 760;
         if (compact) {
+          final p = context.palette;
           return Scaffold(
             key: _scaffoldKey,
             endDrawer: _settingsDrawer(constraints.maxWidth),
             appBar: AppBar(
-              title: const _Brand(),
-              actions: [
-                TextButton.icon(
-                  onPressed: () => _openWorkspacePicker(context),
-                  icon: const Icon(Icons.workspaces_outline, size: 17),
-                  label: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 130),
-                    child: Text(
-                      currentWorkspace?.name ?? 'Workspace',
-                      overflow: TextOverflow.ellipsis,
+              centerTitle: false,
+              titleSpacing: 8,
+              title: Material(
+                color: p.subtleSurface,
+                borderRadius: BorderRadius.circular(
+                  TaskspaceTheme.controlRadius,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(
+                    TaskspaceTheme.controlRadius,
+                  ),
+                  onTap: () => _openWorkspacePicker(context),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.workspaces_outline,
+                          size: 17,
+                          color: p.accent,
+                        ),
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 180),
+                          child: Text(
+                            currentWorkspace?.name ?? 'Workspace',
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelLarge,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.unfold_more_rounded,
+                          size: 17,
+                          color: p.textSecondary,
+                        ),
+                      ],
                     ),
                   ),
                 ),
+              ),
+              actions: [
                 IconButton(
                   tooltip: 'Settings',
                   onPressed: _openSettings,
@@ -59,16 +96,23 @@ class _AppShellState extends ConsumerState<AppShell> {
               ],
             ),
             body: widget.child,
-            bottomNavigationBar: NavigationBar(
-              selectedIndex: _selectedIndex(location),
-              onDestinationSelected: (index) =>
-                  context.go(AppShell._destinations[index].path),
-              destinations: AppShell._destinations.map((destination) {
-                return NavigationDestination(
-                  icon: Icon(destination.icon),
-                  label: destination.label,
-                );
-              }).toList(),
+            bottomNavigationBar: Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: context.palette.border, width: 1),
+                ),
+              ),
+              child: NavigationBar(
+                selectedIndex: _selectedIndex(location),
+                onDestinationSelected: (index) =>
+                    context.go(AppShell._destinations[index].path),
+                destinations: AppShell._destinations.map((destination) {
+                  return NavigationDestination(
+                    icon: Icon(destination.icon),
+                    label: destination.label,
+                  );
+                }).toList(),
+              ),
             ),
           );
         }
@@ -154,7 +198,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
-                        ws.kind == 'shared' ? 'Shared workspace' : 'Local',
+                        ws.isOnline ? 'Online workspace' : 'Local',
                       ),
                       onTap: () {
                         ref
@@ -217,48 +261,83 @@ class _AppShellState extends ConsumerState<AppShell> {
   Future<void> _createWorkspace() async {
     final controller = TextEditingController();
     final formKey = GlobalKey<FormState>();
+    var workspaceKind = 'local';
     final created = await showDialog<WorkspaceRecord?>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('New local workspace'),
-        content: SizedBox(
-          width: 380,
-          child: Form(
-            key: formKey,
-            child: TextFormField(
-              controller: controller,
-              autofocus: true,
-              maxLength: 100,
-              decoration: const InputDecoration(
-                labelText: 'Workspace name',
-                hintText: 'e.g. Thesis Group A',
-                border: OutlineInputBorder(),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('New workspace'),
+          content: SizedBox(
+            width: 380,
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextFormField(
+                    controller: controller,
+                    autofocus: true,
+                    maxLength: 100,
+                    decoration: const InputDecoration(
+                      labelText: 'Workspace name',
+                      hintText: 'e.g. Thesis Group A',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) {
+                        return 'Enter a workspace name.';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    selected: {workspaceKind},
+                    onSelectionChanged: (selection) =>
+                        setState(() => workspaceKind = selection.first),
+                    segments: const [
+                      ButtonSegment(
+                        value: 'local',
+                        icon: Icon(Icons.laptop_outlined, size: 17),
+                        label: Text('Local'),
+                      ),
+                      ButtonSegment(
+                        value: 'shared',
+                        icon: Icon(Icons.cloud_outlined, size: 17),
+                        label: Text('Online'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    workspaceKind == 'shared'
+                        ? 'Online workspaces let you add members by UUID.'
+                        : 'Local workspaces stay private to this device.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
               ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  return 'Enter a workspace name.';
-                }
-                return null;
-              },
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
+                final ws = await ref
+                    .read(localDatabaseProvider)
+                    .createWorkspace(controller.text, kind: workspaceKind);
+                if (context.mounted) Navigator.of(context).pop(ws);
+              },
+              child: const Text('Create'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              final ws = await ref
-                  .read(localDatabaseProvider)
-                  .createWorkspace(controller.text);
-              if (context.mounted) Navigator.of(context).pop(ws);
-            },
-            child: const Text('Create'),
-          ),
-        ],
       ),
     );
     controller.dispose();
@@ -370,61 +449,67 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final p = context.palette;
     return SafeArea(
       child: Container(
         decoration: BoxDecoration(
-          color: colors.surface,
-          border: Border(
-            right: BorderSide(color: Theme.of(context).dividerColor),
-          ),
+          color: p.surface,
+          border: Border(right: BorderSide(color: p.border, width: 1)),
         ),
-        padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+        padding: const EdgeInsets.fromLTRB(10, 14, 14, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(8, 4, 8, 22),
-              child: _Brand(),
-            ),
             Material(
-              color: colors.surface,
-              shape: ContinuousRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: Theme.of(context).dividerColor),
-              ),
+              color: p.subtleSurface,
+              borderRadius: BorderRadius.circular(TaskspaceTheme.controlRadius),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                customBorder: ContinuousRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(
+                  TaskspaceTheme.controlRadius,
                 ),
                 onTap: onWorkspacePressed,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
-                    vertical: 10,
+                    vertical: 9,
                   ),
                   child: Row(
                     children: [
-                      const CircleAvatar(
-                        radius: 14,
-                        child: Icon(Icons.workspaces_outline, size: 16),
+                      FlatIconBadge(
+                        icon: Icons.workspaces_outline,
+                        compact: true,
+                        color: p.accent,
                       ),
-                      const SizedBox(width: 9),
+                      const SizedBox(width: 10),
                       Expanded(
-                        child: Text(
-                          workspaceName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              workspaceName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelLarge,
+                            ),
+                            Text(
+                              workspaceKind == 'shared' ? 'Online' : 'Local',
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ],
                         ),
                       ),
-                      const Icon(Icons.unfold_more, size: 18),
+                      Icon(
+                        Icons.unfold_more_rounded,
+                        size: 18,
+                        color: p.textSecondary,
+                      ),
                     ],
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             for (final item in AppShell._destinations)
               _NavItem(
                 label: item.label,
@@ -435,21 +520,13 @@ class _Sidebar extends StatelessWidget {
                 onTap: () => context.go(item.path),
               ),
             const Spacer(),
+            Divider(color: p.border),
+            const SizedBox(height: 8),
             _NavItem(
               label: 'Settings',
               icon: Icons.settings_outlined,
               selected: false,
               onTap: onSettingsPressed,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              workspaceKind == 'shared'
-                  ? 'SHARED WORKSPACE'
-                  : 'LOCAL WORKSPACE',
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: colors.onSurfaceVariant,
-                letterSpacing: 0.8,
-              ),
             ),
           ],
         ),
@@ -473,53 +550,43 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final p = context.palette;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 3),
-      child: ListTile(
-        dense: true,
-        visualDensity: const VisualDensity(vertical: -1),
-        shape: ContinuousRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: selected ? p.tint(p.accent) : Colors.transparent,
+        borderRadius: BorderRadius.circular(TaskspaceTheme.controlRadius),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(TaskspaceTheme.controlRadius),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 19,
+                  color: selected ? p.accent : p.textSecondary,
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected ? p.accent : p.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        selected: selected,
-        selectedTileColor: colors.primary.withValues(alpha: 0.09),
-        selectedColor: colors.primary,
-        leading: Icon(icon, size: 19),
-        title: Text(
-          label,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ),
-        onTap: onTap,
       ),
     );
   }
-}
-
-class _Brand extends StatelessWidget {
-  const _Brand();
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      SizedBox(
-        width: 28,
-        height: 28,
-        child: Material(
-          color: Theme.of(context).colorScheme.primary,
-          shape: ContinuousRectangleBorder(
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: const Center(
-            child: Icon(Icons.check_rounded, size: 19, color: Colors.white),
-          ),
-        ),
-      ),
-      const SizedBox(width: 9),
-      Text('TasKo', style: Theme.of(context).textTheme.titleMedium),
-    ],
-  );
 }
 
 class _Destination {

@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/local_database.dart';
+import 'flat_components.dart';
 import 'project_editor_dialog.dart';
+import 'theme.dart';
 
 class ProjectsPage extends ConsumerStatefulWidget {
   const ProjectsPage({super.key});
@@ -18,7 +20,6 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
   @override
   Widget build(BuildContext context) {
     final projectsAsync = ref.watch(projectsProvider(_showArchived));
-    final colors = Theme.of(context).colorScheme;
 
     return Scaffold(
       body: SafeArea(
@@ -26,7 +27,7 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1120),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 30, 28, 24),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -43,11 +44,10 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
                             'Projects',
                             style: Theme.of(context).textTheme.headlineMedium,
                           ),
-                          const SizedBox(height: 5),
+                          const SizedBox(height: 4),
                           Text(
                             'Group related tasks, deadlines, and progress.',
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: colors.onSurfaceVariant),
+                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
                       ),
@@ -63,14 +63,14 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
                           const SizedBox(width: 10),
                           FilledButton.icon(
                             onPressed: () => _openEditor(context),
-                            icon: const Icon(Icons.add_rounded),
+                            icon: const Icon(Icons.add_rounded, size: 19),
                             label: const Text('New project'),
                           ),
                         ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 18),
                   Expanded(
                     child: projectsAsync.when(
                       loading: () =>
@@ -81,8 +81,9 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
                           children: [
                             const Text('Could not load projects.'),
                             TextButton(
-                              onPressed: () =>
-                                  ref.invalidate(projectsProvider(_showArchived)),
+                              onPressed: () => ref.invalidate(
+                                projectsProvider(_showArchived),
+                              ),
                               child: const Text('Try again'),
                             ),
                           ],
@@ -104,16 +105,18 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
                                     crossAxisCount: columns,
                                     mainAxisSpacing: 12,
                                     crossAxisSpacing: 12,
-                                    mainAxisExtent: 174,
+                                    mainAxisExtent: 184,
                                   ),
                               itemBuilder: (context, index) {
                                 final project = projects[index];
                                 return _ProjectCard(
                                   project: project,
+                                  accentIndex: index,
                                   onTap: () =>
                                       context.go('/projects/${project.id}'),
                                   onEdit: () => _openEditor(context, project),
-                                  onToggleArchive: () => _toggleArchive(project),
+                                  onToggleArchive: () =>
+                                      _toggleArchive(project),
                                   onDelete: () => _deleteProject(project),
                                 );
                               },
@@ -166,8 +169,12 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
             onPressed: () => Navigator.of(context).pop(false),
             child: const Text('Cancel'),
           ),
-          FilledButton.tonal(
+          FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: context.palette.negative,
+              foregroundColor: Colors.white,
+            ),
             child: const Text('Delete'),
           ),
         ],
@@ -182,6 +189,7 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
 class _ProjectCard extends StatelessWidget {
   const _ProjectCard({
     required this.project,
+    required this.accentIndex,
     required this.onTap,
     required this.onEdit,
     required this.onToggleArchive,
@@ -189,6 +197,7 @@ class _ProjectCard extends StatelessWidget {
   });
 
   final ProjectRecord project;
+  final int accentIndex;
   final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onToggleArchive;
@@ -196,132 +205,109 @@ class _ProjectCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final p = context.palette;
     final isArchived = project.status == 'archived';
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final badgeColor = isArchived
+        ? p.textSecondary
+        : TaskspaceTheme.categoryColors[accentIndex %
+              TaskspaceTheme.categoryColors.length];
+
+    return FlatCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: colors.primary.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      projectIconData(project.icon),
-                      size: 19,
-                      color: colors.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Text(
-                      project.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  PopupMenuButton<String>(
-                    tooltip: 'Project actions',
-                    onSelected: (action) {
-                      if (action == 'edit') onEdit();
-                      if (action == 'archive') onToggleArchive();
-                      if (action == 'delete') onDelete();
-                    },
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                      PopupMenuItem(
-                        value: 'archive',
-                        child: Text(isArchived ? 'Restore' : 'Archive'),
-                      ),
-                      const PopupMenuItem(
-                        value: 'delete',
-                        child: Text('Delete'),
-                      ),
-                    ],
-                  ),
-                ],
+              FlatIconBadge(
+                icon: projectIconData(project.icon),
+                color: badgeColor,
               ),
-              const SizedBox(height: 8),
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  project.description.isEmpty
-                      ? 'No description yet.'
-                      : project.description,
-                  maxLines: 2,
+                  project.name,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  _Badge(label: projectStatusLabel(project.status)),
-                  _Badge(label: '${priorityLabel(project.priority)} priority'),
-                  if (project.dueAt != null)
-                    _Badge(
-                      label:
-                          'Due ${MaterialLocalizations.of(context).formatMediumDate(project.dueAt!)}',
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: project.progress,
-                        minHeight: 6,
-                        backgroundColor: colors.surfaceContainerHighest,
-                      ),
-                    ),
+              PopupMenuButton<String>(
+                tooltip: 'Project actions',
+                onSelected: (action) {
+                  if (action == 'edit') onEdit();
+                  if (action == 'archive') onToggleArchive();
+                  if (action == 'delete') onDelete();
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                  PopupMenuItem(
+                    value: 'archive',
+                    child: Text(isArchived ? 'Restore' : 'Archive'),
                   ),
-                  const SizedBox(width: 10),
-                  Text(
-                    '${project.completedTasks}/${project.totalTasks} done',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
+                  const PopupMenuItem(value: 'delete', child: Text('Delete')),
                 ],
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: Text(
+              project.description.isEmpty
+                  ? 'No description yet.'
+                  : project.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              FlatPill(
+                label: projectStatusLabel(project.status),
+                color: projectStatusColor(p, project.status),
+              ),
+              FlatPill(
+                label: priorityLabel(project.priority),
+                color: priorityColor(p, project.priority),
+              ),
+              if (project.dueAt != null)
+                FlatPill(
+                  label:
+                      'Due ${MaterialLocalizations.of(context).formatMediumDate(project.dueAt!)}',
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: project.progress,
+                    minHeight: 6,
+                    color: badgeColor,
+                    backgroundColor: p.subtleSurface,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                '${project.completedTasks}/${project.totalTasks}',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
-}
-
-class _Badge extends StatelessWidget {
-  const _Badge({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Text(label, style: Theme.of(context).textTheme.labelSmall),
-  );
 }
 
 class _EmptyProjects extends StatelessWidget {
@@ -330,26 +316,34 @@ class _EmptyProjects extends StatelessWidget {
   final VoidCallback onCreate;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          Icons.folder_open_rounded,
-          size: 40,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Center(
+      child: FlatCard(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FlatIconBadge(icon: Icons.folder_open_rounded, color: p.accent),
+            const SizedBox(height: 14),
+            Text(
+              'No projects yet',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Create a project to group related tasks and deadlines.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: onCreate,
+              icon: const Icon(Icons.add_rounded, size: 19),
+              label: const Text('New project'),
+            ),
+          ],
         ),
-        const SizedBox(height: 12),
-        Text('No projects yet', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 6),
-        const Text('Create a project to group related tasks and deadlines.'),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: onCreate,
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('New project'),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

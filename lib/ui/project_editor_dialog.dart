@@ -81,7 +81,6 @@ class _ProjectEditorDialogState extends ConsumerState<ProjectEditorDialog> {
                   decoration: const InputDecoration(
                     labelText: 'Project name',
                     hintText: 'e.g. Chapter 3 Prototype',
-                    border: OutlineInputBorder(),
                   ),
                   validator: (value) {
                     if (value == null || value.trim().isEmpty) {
@@ -98,7 +97,6 @@ class _ProjectEditorDialogState extends ConsumerState<ProjectEditorDialog> {
                   decoration: const InputDecoration(
                     labelText: 'Description',
                     alignLabelWithHint: true,
-                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -152,7 +150,6 @@ class _ProjectEditorDialogState extends ConsumerState<ProjectEditorDialog> {
                         initialValue: _status,
                         decoration: const InputDecoration(
                           labelText: 'Status',
-                          border: OutlineInputBorder(),
                         ),
                         items: kProjectStatuses
                             .map(
@@ -171,7 +168,6 @@ class _ProjectEditorDialogState extends ConsumerState<ProjectEditorDialog> {
                         initialValue: _priority,
                         decoration: const InputDecoration(
                           labelText: 'Priority',
-                          border: OutlineInputBorder(),
                         ),
                         items: kPriorities
                             .map(

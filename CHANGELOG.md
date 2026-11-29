@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — Productivity Features (Phase 3)
+
+- Added the integrated **Calendar** page with Month/Week views, date navigation, quick task creation on any date, selected-day agenda, and drag-and-drop or date-picker rescheduling.
+- Added the right-side **Task Detail Panel** with inline status/priority/due-date editing, workspace tags, **Subtasks** with progress tracking, **Comments**, and chronological **Activity history**.
+- Upgraded task views with sorting, extended filters (status, priority, deadline, assignee, project, tags), and SQLite-backed **Saved views** (schema version 2 migration).
+- Extended Rust validation rules (`validate_tag_name`, `validate_comment_body`) and expanded automated Flutter + Rust tests.
+- Overhauled the UI to match `styling.md`: soft neutral canvases (`#F6F7F9` / `#0F1115`), flat 18px cards, subtle-surface 14px filled inputs, semantic status/priority pills, tinted rounded-rectangle icon badges, Inter type scale with tabular numerals, and customizable Theme Mode + Accent Color in Settings.
+
 ## 0.2.0 — Core Task Manager (Phase 2)
 
 - Added multi-workspace support (create, switch, rename, soft-delete) via the workspace switcher in the shell.

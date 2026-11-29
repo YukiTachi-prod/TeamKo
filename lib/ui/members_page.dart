@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../data/local_database.dart';
+import 'flat_components.dart';
+import 'theme.dart';
 
 class MembersPage extends ConsumerWidget {
   const MembersPage({super.key});
@@ -10,7 +14,8 @@ class MembersPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final workspaceAsync = ref.watch(currentWorkspaceProvider);
     final membersAsync = ref.watch(membersProvider);
-    final colors = Theme.of(context).colorScheme;
+    final isOnlineWorkspace = workspaceAsync.asData?.value.isOnline ?? false;
+    final p = context.palette;
 
     return Scaffold(
       body: SafeArea(
@@ -18,7 +23,7 @@ class MembersPage extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 30, 28, 24),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -32,28 +37,31 @@ class MembersPage extends ConsumerWidget {
                               'Members',
                               style: Theme.of(context).textTheme.headlineMedium,
                             ),
-                            const SizedBox(height: 5),
+                            const SizedBox(height: 4),
                             Text(
                               workspaceAsync.when(
-                                data: (ws) =>
-                                    'Local collaborators in ${ws.name}. Assign tasks to anyone listed here.',
+                                data: (ws) => ws.isOnline
+                                    ? 'Online workspace members in ${ws.name}. Add teammates using their UUID.'
+                                    : 'Local workspace — only you have access. Adding members is only available in online workspaces.',
                                 loading: () => 'Workspace members.',
                                 error: (_, _) => 'Workspace members.',
                               ),
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(color: colors.onSurfaceVariant),
+                              style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ],
                         ),
                       ),
-                      FilledButton.icon(
-                        onPressed: () => _openAddMemberDialog(context, ref),
-                        icon: const Icon(Icons.person_add_outlined, size: 19),
-                        label: const Text('Add member'),
-                      ),
+                      if (isOnlineWorkspace) ...[
+                        const SizedBox(width: 12),
+                        FilledButton.icon(
+                          onPressed: () => _openAddMemberDialog(context, ref),
+                          icon: const Icon(Icons.person_add_outlined, size: 19),
+                          label: const Text('Add member'),
+                        ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 18),
                   Expanded(
                     child: membersAsync.when(
                       loading: () =>
@@ -76,45 +84,118 @@ class MembersPage extends ConsumerWidget {
                             .length;
                         return ListView.separated(
                           itemCount: members.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 10),
                           itemBuilder: (context, index) {
                             final member = members[index];
                             final isLastOwner =
                                 member.role == 'owner' && ownerCount <= 1;
-                            return Card(
-                              child: ListTile(
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 6,
-                                ),
-                                leading: CircleAvatar(
-                                  backgroundColor:
-                                      colors.primaryContainer,
-                                  foregroundColor:
-                                      colors.onPrimaryContainer,
-                                  child: Text(
-                                    _initials(member.displayName),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13,
+                            final badgeColor =
+                                TaskspaceTheme.categoryColors[index %
+                                    TaskspaceTheme.categoryColors.length];
+                            return FlatCard(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 12,
+                              ),
+                              child: Row(
+                                children: [
+                                  FlatIconBadge.text(
+                                    label: _initials(member.displayName),
+                                    color: badgeColor,
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          member.displayName,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.titleMedium,
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Joined ${MaterialLocalizations.of(context).formatMediumDate(member.joinedAt)}',
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                        if (isOnlineWorkspace) ...[
+                                          const SizedBox(height: 4),
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  member.userId,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .labelSmall
+                                                      ?.copyWith(
+                                                        fontFamily: 'monospace',
+                                                        color: p.textSecondary,
+                                                      ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              InkWell(
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                onTap: () {
+                                                  Clipboard.setData(
+                                                    ClipboardData(
+                                                      text: member.userId,
+                                                    ),
+                                                  );
+                                                  ScaffoldMessenger.of(
+                                                    context,
+                                                  ).showSnackBar(
+                                                    const SnackBar(
+                                                      content: Text(
+                                                        'Copied member UUID',
+                                                      ),
+                                                      duration: Duration(
+                                                        seconds: 2,
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                                child: Padding(
+                                                  padding: const EdgeInsets.all(
+                                                    2,
+                                                  ),
+                                                  child: Icon(
+                                                    Icons.copy_rounded,
+                                                    size: 14,
+                                                    color: p.textSecondary,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                   ),
-                                ),
-                                title: Text(member.displayName),
-                                subtitle: Text(
-                                  'Joined ${MaterialLocalizations.of(context).formatMediumDate(member.joinedAt)}',
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        color: colors.onSurfaceVariant,
-                                      ),
-                                ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    DropdownButtonHideUnderline(
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: p.subtleSurface,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: DropdownButtonHideUnderline(
                                       child: DropdownButton<String>(
                                         value: member.role,
-                                        borderRadius: BorderRadius.circular(10),
+                                        isDense: true,
+                                        borderRadius: BorderRadius.circular(14),
                                         items: kMemberRoles
                                             .map(
                                               (role) => DropdownMenuItem(
@@ -123,7 +204,7 @@ class MembersPage extends ConsumerWidget {
                                                   memberRoleLabel(role),
                                                   style: Theme.of(
                                                     context,
-                                                  ).textTheme.bodySmall,
+                                                  ).textTheme.labelMedium,
                                                 ),
                                               ),
                                             )
@@ -144,23 +225,21 @@ class MembersPage extends ConsumerWidget {
                                               },
                                       ),
                                     ),
-                                    if (!isLastOwner) ...[
-                                      const SizedBox(width: 4),
-                                      IconButton(
-                                        tooltip: 'Remove member',
-                                        onPressed: () => _removeMember(
-                                          context,
-                                          ref,
-                                          member,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.person_remove_outlined,
-                                          size: 19,
-                                        ),
+                                  ),
+                                  if (!isLastOwner) ...[
+                                    const SizedBox(width: 6),
+                                    IconButton(
+                                      tooltip: 'Remove member',
+                                      onPressed: () =>
+                                          _removeMember(context, ref, member),
+                                      icon: Icon(
+                                        Icons.person_remove_outlined,
+                                        size: 19,
+                                        color: p.textSecondary,
                                       ),
-                                    ],
+                                    ),
                                   ],
-                                ),
+                                ],
                               ),
                             );
                           },
@@ -179,46 +258,59 @@ class MembersPage extends ConsumerWidget {
 
   Future<void> _openAddMemberDialog(BuildContext context, WidgetRef ref) async {
     final workspace = await ref.read(currentWorkspaceProvider.future);
-    if (!context.mounted) return;
+    if (!context.mounted || !workspace.isOnline) return;
+    final uuidController = TextEditingController();
     final nameController = TextEditingController();
     final formKey = GlobalKey<FormState>();
     var role = 'member';
+    String? submitError;
 
     final added = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          title: const Text('Add local member'),
+          title: const Text('Add member by UUID'),
           content: SizedBox(
-            width: 400,
+            width: 420,
             child: Form(
               key: formKey,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   TextFormField(
-                    controller: nameController,
+                    controller: uuidController,
                     autofocus: true,
-                    maxLength: 80,
+                    autocorrect: false,
+                    enableSuggestions: false,
                     decoration: const InputDecoration(
-                      labelText: 'Name',
-                      hintText: 'Classmate or teammate name',
-                      border: OutlineInputBorder(),
+                      labelText: 'Member UUID',
+                      hintText: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
                     ),
                     validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return 'Enter a member name.';
+                      final trimmed = (value ?? '').trim();
+                      if (trimmed.isEmpty) {
+                        return 'Enter a member UUID.';
+                      }
+                      if (!Uuid.isValidUUID(fromString: trimmed)) {
+                        return 'Enter a valid UUID (e.g. 550e8400-e29b-41d4-a716-446655440000).';
                       }
                       return null;
                     },
                   ),
                   const SizedBox(height: 12),
+                  TextFormField(
+                    controller: nameController,
+                    maxLength: 80,
+                    decoration: const InputDecoration(
+                      labelText: 'Display name (optional)',
+                      hintText: 'Classmate or teammate name',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: role,
-                    decoration: const InputDecoration(
-                      labelText: 'Role',
-                      border: OutlineInputBorder(),
-                    ),
+                    decoration: const InputDecoration(labelText: 'Role'),
                     items: kMemberRoles
                         .map(
                           (r) => DropdownMenuItem(
@@ -229,6 +321,15 @@ class MembersPage extends ConsumerWidget {
                         .toList(),
                     onChanged: (value) => setState(() => role = value!),
                   ),
+                  if (submitError != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      submitError!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.palette.negative,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -241,14 +342,22 @@ class MembersPage extends ConsumerWidget {
             FilledButton(
               onPressed: () async {
                 if (!formKey.currentState!.validate()) return;
-                await ref
-                    .read(localDatabaseProvider)
-                    .addLocalMember(
-                      workspaceId: workspace.id,
-                      displayName: nameController.text,
-                      role: role,
-                    );
-                if (context.mounted) Navigator.of(context).pop(true);
+                setState(() => submitError = null);
+                try {
+                  await ref
+                      .read(localDatabaseProvider)
+                      .addMemberByUuid(
+                        workspaceId: workspace.id,
+                        userId: uuidController.text,
+                        displayName: nameController.text,
+                        role: role,
+                      );
+                  if (context.mounted) Navigator.of(context).pop(true);
+                } on StateError catch (e) {
+                  setState(() => submitError = e.message);
+                } on ArgumentError catch (e) {
+                  setState(() => submitError = '${e.message}');
+                }
               },
               child: const Text('Add member'),
             ),
@@ -256,6 +365,7 @@ class MembersPage extends ConsumerWidget {
         ),
       ),
     );
+    uuidController.dispose();
     nameController.dispose();
     if (added == true) {
       ref.invalidate(membersProvider);
@@ -279,8 +389,12 @@ class MembersPage extends ConsumerWidget {
             onPressed: () => Navigator.of(context).pop(false),
             child: const Text('Cancel'),
           ),
-          FilledButton.tonal(
+          FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: context.palette.negative,
+              foregroundColor: Colors.white,
+            ),
             child: const Text('Remove'),
           ),
         ],
@@ -301,7 +415,9 @@ String _initials(String name) {
       .where((p) => p.isNotEmpty)
       .toList();
   if (parts.isEmpty) return '?';
-  if (parts.length == 1) return parts.first.characters.take(2).toString().toUpperCase();
+  if (parts.length == 1) {
+    return parts.first.characters.take(2).toString().toUpperCase();
+  }
   return '${parts.first.characters.first}${parts.last.characters.first}'
       .toUpperCase();
 }

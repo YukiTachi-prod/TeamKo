@@ -47,34 +47,72 @@ void main() {
     expect(remaining.single.id, initial.id);
   });
 
-  test('manages local members and prevents removing the last owner', () async {
-    final workspace = (await db.loadWorkspaces()).single;
-    final owner = (await db.loadMembers(workspace.id)).single;
+  test('manages online workspace members by UUID and blocks local member addition', () async {
+    final localWorkspace = (await db.loadWorkspaces()).single;
+    final owner = (await db.loadMembers(localWorkspace.id)).single;
 
     expect(
-      () => db.removeMember(workspaceId: workspace.id, userId: owner.userId),
+      () => db.removeMember(workspaceId: localWorkspace.id, userId: owner.userId),
       throwsA(isA<StateError>()),
     );
 
-    final teammate = await db.addLocalMember(
-      workspaceId: workspace.id,
+    const teammateUuid = '550e8400-e29b-41d4-a716-446655440000';
+    expect(
+      () => db.addMemberByUuid(
+        workspaceId: localWorkspace.id,
+        userId: teammateUuid,
+        displayName: 'Alex Kim',
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    final onlineWorkspace = await db.createWorkspace(
+      'Online Capstone',
+      kind: 'shared',
+    );
+    expect(onlineWorkspace.isOnline, isTrue);
+
+    expect(
+      () => db.addMemberByUuid(
+        workspaceId: onlineWorkspace.id,
+        userId: 'not-a-uuid',
+        displayName: 'Invalid',
+      ),
+      throwsA(isA<ArgumentError>()),
+    );
+
+    final teammate = await db.addMemberByUuid(
+      workspaceId: onlineWorkspace.id,
+      userId: teammateUuid.toUpperCase(),
       displayName: 'Alex Kim',
       role: 'member',
     );
+    expect(teammate.userId, teammateUuid);
     expect(teammate.role, 'member');
 
+    expect(
+      () => db.addMemberByUuid(
+        workspaceId: onlineWorkspace.id,
+        userId: teammateUuid,
+      ),
+      throwsA(isA<StateError>()),
+    );
+
     await db.updateMemberRole(
-      workspaceId: workspace.id,
+      workspaceId: onlineWorkspace.id,
       userId: teammate.userId,
       role: 'administrator',
     );
-    final updated = (await db.loadMembers(workspace.id)).firstWhere(
+    final updated = (await db.loadMembers(onlineWorkspace.id)).firstWhere(
       (m) => m.userId == teammate.userId,
     );
     expect(updated.role, 'administrator');
 
-    await db.removeMember(workspaceId: workspace.id, userId: teammate.userId);
-    expect(await db.loadMembers(workspace.id), hasLength(1));
+    await db.removeMember(
+      workspaceId: onlineWorkspace.id,
+      userId: teammate.userId,
+    );
+    expect(await db.loadMembers(onlineWorkspace.id), hasLength(1));
   });
 
   test('tracks projects, progress counts, archiving, and detaching tasks on delete', () async {
@@ -129,10 +167,11 @@ void main() {
   });
 
   test('supports task CRUD, assignees, status updates, duplication, and dashboard summary', () async {
-    final workspace = (await db.loadWorkspaces()).single;
+    final workspace = await db.createWorkspace('Shared Team', kind: 'shared');
     final owner = (await db.loadMembers(workspace.id)).single;
-    final teammate = await db.addLocalMember(
+    final teammate = await db.addMemberByUuid(
       workspaceId: workspace.id,
+      userId: '6ba7b810-9dad-11d1-80b4-00c04fd430c8',
       displayName: 'Sam Rivera',
     );
     final projectId = await db.createProject(
@@ -220,5 +259,112 @@ void main() {
       await db.loadTasks(workspaceId: workspaces.first.id, assignedToMe: false),
       isEmpty,
     );
+  });
+
+  test('manages subtasks without inflating top-level task lists', () async {
+    final workspace = (await db.loadWorkspaces()).single;
+    final parentId = await db.createTask(
+      workspaceId: workspace.id,
+      title: 'Write thesis chapter 2',
+      description: '',
+      priority: 'high',
+      status: 'in_progress',
+    );
+
+    final sub1 = await db.createSubtask(
+      parentTaskId: parentId,
+      title: 'Gather references',
+    );
+    final sub2 = await db.createSubtask(
+      parentTaskId: parentId,
+      title: 'Draft methodology',
+    );
+
+    final topLevel = await db.loadTasks(
+      workspaceId: workspace.id,
+      assignedToMe: false,
+    );
+    expect(topLevel, hasLength(1));
+    expect(topLevel.single.subtaskTotal, 2);
+    expect(topLevel.single.subtaskCompleted, 0);
+
+    await db.toggleSubtask(sub1);
+    final updatedParent = await db.loadTaskById(parentId);
+    expect(updatedParent!.subtaskCompleted, 1);
+    expect(updatedParent.subtaskTotal, 2);
+
+    await db.deleteSubtask(sub2);
+    final remainingSubtasks = await db.loadSubtasks(parentId);
+    expect(remainingSubtasks, hasLength(1));
+    expect(remainingSubtasks.single.status, 'completed');
+
+    await db.deleteTask(parentId);
+    expect(await db.loadSubtasks(parentId), isEmpty);
+  });
+
+  test('persists tags, comments, activity history, and saved views', () async {
+    final workspace = (await db.loadWorkspaces()).single;
+    final tag = await db.createTag(
+      workspaceId: workspace.id,
+      name: 'chapter-1',
+    );
+    final deduped = await db.createTag(
+      workspaceId: workspace.id,
+      name: 'CHAPTER-1',
+    );
+    expect(deduped.id, tag.id);
+
+    final taskId = await db.createTask(
+      workspaceId: workspace.id,
+      title: 'Review survey results',
+      description: 'Check response distribution',
+      priority: 'normal',
+      status: 'todo',
+      tagIds: [tag.id],
+    );
+
+    final newDue = DateTime(2026, 12, 15);
+    await db.updateTaskDueDate(taskId, newDue);
+    await db.updateTaskPriority(taskId, 'urgent');
+    await db.updateTaskStatus(taskId, 'in_review');
+
+    final comment = await db.addTaskComment(
+      taskId: taskId,
+      body: 'Ready for advisor feedback.',
+    );
+    expect(comment.authorName, 'You');
+
+    final hydrated = await db.loadTaskById(taskId);
+    expect(hydrated!.tags.map((t) => t.name), ['chapter-1']);
+    expect(hydrated.commentCount, 1);
+    expect(hydrated.priority, 'urgent');
+    expect(hydrated.dueAt?.day, 15);
+
+    final comments = await db.loadTaskComments(taskId);
+    expect(comments, hasLength(1));
+    await db.deleteTaskComment(comment.id);
+    expect(await db.loadTaskComments(taskId), isEmpty);
+
+    final activity = await db.loadTaskActivity(taskId);
+    final actions = activity.map((a) => a.action).toList();
+    expect(
+      actions,
+      containsAll(['created', 'due_date_changed', 'status_changed', 'comment_added']),
+    );
+
+    final view = await db.createSavedView(
+      workspaceId: workspace.id,
+      name: 'Urgent review',
+      viewMode: 'board',
+      filters: {'priority': 'urgent', 'tag': tag.id},
+      sortBy: 'due_asc',
+    );
+    final views = await db.loadSavedViews(workspace.id);
+    expect(views, hasLength(1));
+    expect(views.single.name, 'Urgent review');
+    expect(views.single.filters['priority'], 'urgent');
+
+    await db.deleteSavedView(view.id);
+    expect(await db.loadSavedViews(workspace.id), isEmpty);
   });
 }
