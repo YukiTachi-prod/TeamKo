@@ -1,4 +1,4 @@
--- TasKo Supabase PostgreSQL Schema
+-- TeamKo Supabase PostgreSQL Schema
 -- Run this script in the Supabase SQL Editor to set up tables, indexes,
 -- auth profile sync, and Row Level Security (RLS) policies.
 

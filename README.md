@@ -1,22 +1,22 @@
-# TasKo
+# TeamKo
 
-TasKo is a local-first task manager for students working on projects together. It helps people organize tasks, deadlines, responsibilities, and progress without requiring an account or an internet connection.
+TeamKo is a local-first task manager for students working on projects together. It helps people organize tasks, deadlines, responsibilities, and progress without requiring an account or an internet connection.
 
 The app is built with Flutter, Material 3, Riverpod, and GoRouter. SQLite is the local source of truth. A Rust core is being added for domain rules, with Flutter Rust Bridge configured for bindings. Supabase is a planned optional sync service; local task management does not depend on it.
 
 ## Current features
 
-- Manage multiple local workspaces (create, switch, rename, delete) without an account.
-- Manage local workspace members and roles, and assign tasks to teammates.
+- Manage multiple **Local** and **Online** workspaces (create, switch, rename, delete) without requiring an account.
+- Manage **Online** workspace members by **UUID** (with copyable UUIDs, roles, and task assignment); local workspaces stay private to the device with member addition hidden.
 - Create, edit, archive, and delete projects with icons, priorities, deadlines, and completion progress.
 - Create, edit, duplicate, and soft-delete tasks with status, priority, due date, project, assignees, tags, subtasks, comments, and activity history.
 - Switch between **List**, **Board** (Kanban drag-and-drop), and **Table** task views with search, sorting, extended filters (status, priority, deadline, assignee, project, tags), and saved views.
 - Use the integrated **Calendar** (Month and Week views) to inspect deadlines, create tasks on specific dates, and reschedule by dragging or picking a new date.
 - View a SQLite-backed Dashboard with totals, completion progress, upcoming deadlines, and recently updated tasks.
-- Configure optional Supabase connection details in Settings, or reset local data.
-- Use responsive navigation and system light/dark themes.
+- Configure optional Supabase connection details in Settings, deploy the PostgreSQL schema & RLS policies from [supabase/schema.sql](supabase/schema.sql), or reset local data.
+- Use responsive navigation, customizable theme mode (System/Light/Dark), and accent colors.
 
-Supabase authentication, shared workspace permissions, and cloud synchronization are planned for upcoming phases.
+Supabase authentication (Phase 4) and cloud/realtime synchronization (Phase 5) are next.
 
 ## Run locally
 

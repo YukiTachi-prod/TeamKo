@@ -1,5 +1,5 @@
-name: taskspace
-description: TasKo is a local-first task manager for student teams.
+name: teamko
+description: TeamKo is a local-first task manager for student teams.
 publish_to: none
 version: 0.1.0+1
 

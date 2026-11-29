@@ -52,7 +52,7 @@ class TaskspaceApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final appearance = ref.watch(appearanceProvider);
     return MaterialApp.router(
-      title: 'TasKo',
+      title: 'TeamKo',
       debugShowCheckedModeBanner: false,
       theme: TaskspaceTheme.light(customAccent: appearance.customAccent),
       darkTheme: TaskspaceTheme.dark(customAccent: appearance.customAccent),

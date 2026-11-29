@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:taskspace/data/local_database.dart';
+import 'package:teamko/data/local_database.dart';
 
 void main() {
   late LocalDatabase db;
