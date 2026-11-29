@@ -13,6 +13,8 @@ class DashboardPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final summary = ref.watch(dashboardSummaryProvider);
+    final role = ref.watch(currentWorkspaceRoleProvider).asData?.value ?? 'owner';
+    final canToggle = canToggleTaskCompletion(role);
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -32,6 +34,8 @@ class DashboardPage extends ConsumerWidget {
                         ),
                         data: (data) => _DashboardContent(
                           summary: data,
+                          canToggleTask: canToggle,
+                          onToggleTask: (task) => _toggleTask(ref, task),
                           onOpenTask: (task) => _openTask(context, ref, task),
                           onQuickNewTask: () => _openTask(context, ref),
                         ),
@@ -45,6 +49,12 @@ class DashboardPage extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _toggleTask(WidgetRef ref, TaskRecord task) async {
+    final next = task.status == 'completed' ? 'todo' : 'completed';
+    await ref.read(localDatabaseProvider).updateTaskStatus(task.id, next);
+    invalidateWorkspaceData(ref);
   }
 
   Future<void> _openTask(
@@ -67,11 +77,15 @@ class DashboardPage extends ConsumerWidget {
 class _DashboardContent extends StatelessWidget {
   const _DashboardContent({
     required this.summary,
+    required this.canToggleTask,
+    required this.onToggleTask,
     required this.onOpenTask,
     required this.onQuickNewTask,
   });
 
   final DashboardSummary summary;
+  final bool canToggleTask;
+  final ValueChanged<TaskRecord> onToggleTask;
   final ValueChanged<TaskRecord> onOpenTask;
   final VoidCallback onQuickNewTask;
 
@@ -212,6 +226,8 @@ class _DashboardContent extends StatelessWidget {
               title: 'Upcoming deadlines',
               emptyMessage: 'No upcoming deadlines right now.',
               tasks: summary.upcomingTasks,
+              canToggleTask: canToggleTask,
+              onToggleTask: onToggleTask,
               onOpenTask: onOpenTask,
               showDueDate: true,
             );
@@ -219,6 +235,8 @@ class _DashboardContent extends StatelessWidget {
               title: 'Recently updated',
               emptyMessage: 'Tasks you create or edit will appear here.',
               tasks: summary.recentlyUpdatedTasks,
+              canToggleTask: canToggleTask,
+              onToggleTask: onToggleTask,
               onOpenTask: onOpenTask,
               showDueDate: false,
             );
@@ -294,6 +312,8 @@ class _TaskSectionCard extends StatelessWidget {
     required this.title,
     required this.emptyMessage,
     required this.tasks,
+    required this.canToggleTask,
+    required this.onToggleTask,
     required this.onOpenTask,
     required this.showDueDate,
   });
@@ -301,6 +321,8 @@ class _TaskSectionCard extends StatelessWidget {
   final String title;
   final String emptyMessage;
   final List<TaskRecord> tasks;
+  final bool canToggleTask;
+  final ValueChanged<TaskRecord> onToggleTask;
   final ValueChanged<TaskRecord> onOpenTask;
   final bool showDueDate;
 
@@ -331,9 +353,30 @@ class _TaskSectionCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 onTap: () => onOpenTask(tasks[i]),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  padding: const EdgeInsets.fromLTRB(6, 8, 4, 8),
                   child: Row(
                     children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: tasks[i].status == 'completed'
+                            ? 'Mark as To Do'
+                            : 'Mark as completed',
+                        onPressed: canToggleTask
+                            ? () => onToggleTask(tasks[i])
+                            : null,
+                        icon: Icon(
+                          tasks[i].status == 'completed'
+                              ? Icons.check_circle_rounded
+                              : tasks[i].status == 'in_progress'
+                              ? Icons.play_circle_outline_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          size: 20,
+                          color: tasks[i].status == 'completed'
+                              ? p.accent
+                              : p.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

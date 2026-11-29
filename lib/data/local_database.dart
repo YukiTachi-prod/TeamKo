@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 
 import 'database_runtime.dart' as database_runtime;
 import 'models.dart';
+import 'supabase_config.dart';
 
 export 'models.dart';
 
@@ -46,6 +47,22 @@ final membersProvider = FutureProvider<List<MemberRecord>>((ref) async {
   final workspace = await ref.watch(currentWorkspaceProvider.future);
   return ref.watch(localDatabaseProvider).loadMembers(workspace.id);
 });
+
+final currentWorkspaceRoleProvider = FutureProvider<String>((ref) async {
+  final workspace = await ref.watch(currentWorkspaceProvider.future);
+  if (!workspace.isOnline) return 'owner';
+  final config = await ref.watch(supabaseConfigProvider.future);
+  final userId = config.userUuid;
+  if (userId == null) return 'owner';
+  final members = await ref.watch(membersProvider.future);
+  for (final member in members) {
+    if (member.userId == userId) return member.role;
+  }
+  return 'viewer';
+});
+
+bool canToggleTaskCompletion(String role) =>
+    role == 'owner' || role == 'administrator' || role == 'member';
 
 final projectsProvider = FutureProvider.family<List<ProjectRecord>, bool>((
   ref,
@@ -137,6 +154,7 @@ void invalidateWorkspaceData(WidgetRef ref) {
   ref.invalidate(workspacesProvider);
   ref.invalidate(currentWorkspaceProvider);
   ref.invalidate(membersProvider);
+  ref.invalidate(currentWorkspaceRoleProvider);
   ref.invalidate(projectsProvider);
   ref.invalidate(projectByIdProvider);
   ref.invalidate(dashboardSummaryProvider);
@@ -157,6 +175,20 @@ class LocalDatabase {
   final sqflite.Database _database;
   static const _uuid = Uuid();
   static const _schemaVersion = 2;
+
+  /// Optional listener invoked after local project/task/tag/comment writes so
+  /// online workspaces can push changes to Supabase immediately.
+  void Function()? onLocalDataChanged;
+
+  /// Currently authenticated Supabase user ID, if signed in. Used so online
+  /// workspace queries (like My Tasks) and `modified_by` / activity attribution
+  /// reflect the signed-in user (e.g. administrator or member) rather than
+  /// always defaulting to the workspace owner.
+  String? activeUserId;
+
+  void _notifyLocalDataChanged() {
+    onLocalDataChanged?.call();
+  }
 
   static Future<LocalDatabase> open() async {
     if (kIsWeb) {
@@ -447,6 +479,19 @@ class LocalDatabase {
   }
 
   Future<String> _primaryUserId(String workspaceId) async {
+    final currentUid = activeUserId?.trim();
+    if (currentUid != null && currentUid.isNotEmpty) {
+      final selfMember = await _database.query(
+        'workspace_members',
+        columns: ['user_id'],
+        where: 'workspace_id = ? AND user_id = ?',
+        whereArgs: [workspaceId, currentUid],
+        limit: 1,
+      );
+      if (selfMember.isNotEmpty) {
+        return selfMember.first['user_id']! as String;
+      }
+    }
     final member = await _database.query(
       'workspace_members',
       columns: ['user_id'],
@@ -874,6 +919,7 @@ class LocalDatabase {
       'created_at': now,
       'updated_at': now,
     });
+    _notifyLocalDataChanged();
     return projectId;
   }
 
@@ -918,6 +964,7 @@ class LocalDatabase {
       where: 'id = ? AND deleted_at IS NULL',
       whereArgs: [id],
     );
+    _notifyLocalDataChanged();
   }
 
   Future<void> setProjectStatus(String id, String status) async {
@@ -942,6 +989,7 @@ class LocalDatabase {
       where: 'id = ? AND deleted_at IS NULL',
       whereArgs: [id],
     );
+    _notifyLocalDataChanged();
   }
 
   Future<void> deleteProject(String id) async {
@@ -972,6 +1020,7 @@ class LocalDatabase {
         whereArgs: [id],
       );
     });
+    _notifyLocalDataChanged();
   }
 
   // ---------------------------------------------------------------------------
@@ -1289,6 +1338,7 @@ class LocalDatabase {
         createdAtIso: now,
       );
     });
+    _notifyLocalDataChanged();
     return taskId;
   }
 
@@ -1397,6 +1447,7 @@ class LocalDatabase {
         );
       }
     });
+    _notifyLocalDataChanged();
   }
 
   Future<void> updateTaskStatus(String id, String status) async {
@@ -1438,6 +1489,7 @@ class LocalDatabase {
         createdAtIso: now,
       );
     });
+    _notifyLocalDataChanged();
   }
 
   Future<void> updateTaskPriority(String id, String priority) async {
@@ -1480,6 +1532,7 @@ class LocalDatabase {
         createdAtIso: now,
       );
     });
+    _notifyLocalDataChanged();
   }
 
   Future<void> updateTaskDueDate(String id, DateTime? dueAt) async {
@@ -1518,6 +1571,7 @@ class LocalDatabase {
         createdAtIso: now,
       );
     });
+    _notifyLocalDataChanged();
   }
 
   Future<String?> duplicateTask(String id) async {
@@ -1589,6 +1643,7 @@ class LocalDatabase {
         whereArgs: [id],
       );
     });
+    _notifyLocalDataChanged();
   }
 
   // ---------------------------------------------------------------------------
@@ -1660,6 +1715,7 @@ class LocalDatabase {
         createdAtIso: now,
       );
     });
+    _notifyLocalDataChanged();
     return subtaskId;
   }
 
@@ -1705,6 +1761,7 @@ class LocalDatabase {
         );
       }
     });
+    _notifyLocalDataChanged();
   }
 
   Future<void> deleteSubtask(String subtaskId) async {
@@ -1745,6 +1802,7 @@ class LocalDatabase {
         );
       }
     });
+    _notifyLocalDataChanged();
   }
 
   // ---------------------------------------------------------------------------
@@ -1790,6 +1848,7 @@ class LocalDatabase {
       'name': normalized,
       'color': color ?? kTagColorHexes.first,
     });
+    _notifyLocalDataChanged();
     return TagRecord(
       id: id,
       workspaceId: workspaceId,
@@ -1800,6 +1859,7 @@ class LocalDatabase {
 
   Future<void> deleteTag(String tagId) async {
     await _database.delete('task_tags', where: 'id = ?', whereArgs: [tagId]);
+    _notifyLocalDataChanged();
   }
 
   Future<void> toggleTaskTag({
@@ -1843,6 +1903,7 @@ class LocalDatabase {
         createdAtIso: now,
       );
     });
+    _notifyLocalDataChanged();
   }
 
   // ---------------------------------------------------------------------------
@@ -1919,6 +1980,7 @@ class LocalDatabase {
     });
 
     final parsedTime = DateTime.parse(now).toLocal();
+    _notifyLocalDataChanged();
     return TaskCommentRecord(
       id: commentId,
       taskId: taskId,
@@ -1950,6 +2012,7 @@ class LocalDatabase {
       where: 'id = ?',
       whereArgs: [commentId],
     );
+    _notifyLocalDataChanged();
   }
 
   // ---------------------------------------------------------------------------
@@ -2246,6 +2309,337 @@ class LocalDatabase {
       where: userId != null ? 'user_id = ? AND read_at IS NULL' : 'read_at IS NULL',
       whereArgs: userId != null ? [userId] : null,
     );
+  }
+
+  Future<Map<String, List<Map<String, Object?>>>> loadWorkspaceSyncSnapshot(
+    List<String> workspaceIds,
+  ) async {
+    if (workspaceIds.isEmpty) {
+      return const {
+        'projects': [],
+        'tasks': [],
+        'task_assignees': [],
+        'task_tags': [],
+        'task_tag_assignments': [],
+        'task_comments': [],
+      };
+    }
+    final placeholders = List.filled(workspaceIds.length, '?').join(',');
+    final projects = await _database.rawQuery(
+      'SELECT * FROM projects WHERE workspace_id IN ($placeholders)',
+      workspaceIds,
+    );
+    final tasks = await _database.rawQuery(
+      'SELECT * FROM tasks WHERE workspace_id IN ($placeholders)',
+      workspaceIds,
+    );
+    final tags = await _database.rawQuery(
+      'SELECT * FROM task_tags WHERE workspace_id IN ($placeholders)',
+      workspaceIds,
+    );
+    final taskIds = tasks
+        .map((t) => t['id'] as String?)
+        .whereType<String>()
+        .toList(growable: false);
+    if (taskIds.isEmpty) {
+      return {
+        'projects': projects,
+        'tasks': tasks,
+        'task_assignees': const [],
+        'task_tags': tags,
+        'task_tag_assignments': const [],
+        'task_comments': const [],
+      };
+    }
+    final taskPlaceholders = List.filled(taskIds.length, '?').join(',');
+    final assignees = await _database.rawQuery(
+      'SELECT * FROM task_assignees WHERE task_id IN ($taskPlaceholders)',
+      taskIds,
+    );
+    final tagAssignments = await _database.rawQuery(
+      'SELECT * FROM task_tag_assignments WHERE task_id IN ($taskPlaceholders)',
+      taskIds,
+    );
+    final comments = await _database.rawQuery(
+      'SELECT * FROM task_comments WHERE task_id IN ($taskPlaceholders)',
+      taskIds,
+    );
+    return {
+      'projects': projects,
+      'tasks': tasks,
+      'task_assignees': assignees,
+      'task_tags': tags,
+      'task_tag_assignments': tagAssignments,
+      'task_comments': comments,
+    };
+  }
+
+  /// Applies remote rows from Supabase into local SQLite. Returns `true` if any
+  /// local rows were inserted or updated.
+  Future<bool> applyRemoteWorkspaceContent({
+    required List<Map<String, Object?>> projects,
+    required List<Map<String, Object?>> tasks,
+    required Map<String, List<Map<String, Object?>>> taskAssigneesByTask,
+    required List<Map<String, Object?>> tags,
+    required Map<String, List<String>> tagIdsByTask,
+    required List<Map<String, Object?>> comments,
+  }) async {
+    var changed = false;
+    final now = DateTime.now().toUtc().toIso8601String();
+    await _database.transaction((txn) async {
+      // 1. Projects
+      for (final pRow in projects) {
+        final id = (pRow['id'] as String?)?.trim();
+        final wsId = (pRow['workspace_id'] as String?)?.trim();
+        if (id == null || id.isEmpty || wsId == null || wsId.isEmpty) continue;
+        final existing = await txn.query(
+          'projects',
+          columns: ['id', 'updated_at', 'version'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        final row = <String, Object?>{
+          'id': id,
+          'workspace_id': wsId,
+          'name': (pRow['name'] as String?) ?? 'Untitled project',
+          'description': (pRow['description'] as String?) ?? '',
+          'icon': pRow['icon'] as String?,
+          'status': (pRow['status'] as String?) ?? 'active',
+          'priority': (pRow['priority'] as String?) ?? 'normal',
+          'starts_at': pRow['starts_at'] as String?,
+          'due_at': pRow['due_at'] as String?,
+          'created_at': (pRow['created_at'] as String?) ?? now,
+          'updated_at': (pRow['updated_at'] as String?) ?? now,
+          'version': (pRow['version'] as int?) ?? 1,
+          'deleted_at': pRow['deleted_at'] as String?,
+        };
+        if (existing.isEmpty) {
+          await txn.insert('projects', row);
+          changed = true;
+        } else {
+          await txn.update('projects', row, where: 'id = ?', whereArgs: [id]);
+          changed = true;
+        }
+      }
+
+      // 2. Tasks (parents first, then subtasks so parent_task_id FK holds)
+      final orderedTasks = [
+        ...tasks.where((t) => t['parent_task_id'] == null),
+        ...tasks.where((t) => t['parent_task_id'] != null),
+      ];
+      for (final tRow in orderedTasks) {
+        final id = (tRow['id'] as String?)?.trim();
+        final wsId = (tRow['workspace_id'] as String?)?.trim();
+        if (id == null || id.isEmpty || wsId == null || wsId.isEmpty) continue;
+
+        final createdBy = await _existingUserOrNull(txn, tRow['created_by'] as String?);
+        final modifiedBy = await _existingUserOrNull(txn, tRow['modified_by'] as String?);
+
+        final existing = await txn.query(
+          'tasks',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        final row = <String, Object?>{
+          'id': id,
+          'workspace_id': wsId,
+          'project_id': tRow['project_id'] as String?,
+          'parent_task_id': tRow['parent_task_id'] as String?,
+          'title': (tRow['title'] as String?) ?? 'Untitled task',
+          'description': (tRow['description'] as String?) ?? '',
+          'status': (tRow['status'] as String?) ?? 'backlog',
+          'priority': (tRow['priority'] as String?) ?? 'normal',
+          'due_at': tRow['due_at'] as String?,
+          'created_by': createdBy,
+          'modified_by': modifiedBy,
+          'created_at': (tRow['created_at'] as String?) ?? now,
+          'updated_at': (tRow['updated_at'] as String?) ?? now,
+          'version': (tRow['version'] as int?) ?? 1,
+          'deleted_at': tRow['deleted_at'] as String?,
+        };
+        if (existing.isEmpty) {
+          await txn.insert('tasks', row);
+          changed = true;
+        } else {
+          await txn.update('tasks', row, where: 'id = ?', whereArgs: [id]);
+          changed = true;
+        }
+      }
+
+      // 3. Task assignees for synced tasks
+      for (final entry in taskAssigneesByTask.entries) {
+        final taskId = entry.key;
+        final taskExists = await txn.query(
+          'tasks',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [taskId],
+          limit: 1,
+        );
+        if (taskExists.isEmpty) continue;
+        await txn.delete(
+          'task_assignees',
+          where: 'task_id = ?',
+          whereArgs: [taskId],
+        );
+        for (final aRow in entry.value) {
+          final userId = await _existingUserOrNull(txn, aRow['user_id'] as String?);
+          if (userId == null) continue;
+          await txn.insert('task_assignees', {
+            'task_id': taskId,
+            'user_id': userId,
+            'assigned_at': (aRow['assigned_at'] as String?) ?? now,
+          });
+          changed = true;
+        }
+      }
+
+      // 4. Tags
+      for (final tagRow in tags) {
+        final id = (tagRow['id'] as String?)?.trim();
+        final wsId = (tagRow['workspace_id'] as String?)?.trim();
+        final name = (tagRow['name'] as String?)?.trim();
+        if (id == null ||
+            id.isEmpty ||
+            wsId == null ||
+            wsId.isEmpty ||
+            name == null ||
+            name.isEmpty) {
+          continue;
+        }
+        final existingById = await txn.query(
+          'task_tags',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (existingById.isNotEmpty) {
+          await txn.update(
+            'task_tags',
+            {'name': name, 'color': tagRow['color'] as String?},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        } else {
+          final existingByName = await txn.query(
+            'task_tags',
+            columns: ['id'],
+            where: 'workspace_id = ? AND name = ?',
+            whereArgs: [wsId, name],
+            limit: 1,
+          );
+          if (existingByName.isEmpty) {
+            await txn.insert('task_tags', {
+              'id': id,
+              'workspace_id': wsId,
+              'name': name,
+              'color': tagRow['color'] as String?,
+            });
+            changed = true;
+          }
+        }
+      }
+
+      // 5. Tag assignments
+      for (final entry in tagIdsByTask.entries) {
+        final taskId = entry.key;
+        final taskExists = await txn.query(
+          'tasks',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [taskId],
+          limit: 1,
+        );
+        if (taskExists.isEmpty) continue;
+        await txn.delete(
+          'task_tag_assignments',
+          where: 'task_id = ?',
+          whereArgs: [taskId],
+        );
+        for (final tagId in entry.value) {
+          final tagExists = await txn.query(
+            'task_tags',
+            columns: ['id'],
+            where: 'id = ?',
+            whereArgs: [tagId],
+            limit: 1,
+          );
+          if (tagExists.isEmpty) continue;
+          await txn.insert('task_tag_assignments', {
+            'task_id': taskId,
+            'tag_id': tagId,
+          });
+          changed = true;
+        }
+      }
+
+      // 6. Comments
+      for (final cRow in comments) {
+        final id = (cRow['id'] as String?)?.trim();
+        final taskId = (cRow['task_id'] as String?)?.trim();
+        final authorId = await _existingUserOrNull(txn, cRow['author_id'] as String?);
+        if (id == null ||
+            id.isEmpty ||
+            taskId == null ||
+            taskId.isEmpty ||
+            authorId == null) {
+          continue;
+        }
+        final taskExists = await txn.query(
+          'tasks',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [taskId],
+          limit: 1,
+        );
+        if (taskExists.isEmpty) continue;
+        final existing = await txn.query(
+          'task_comments',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        final row = <String, Object?>{
+          'id': id,
+          'task_id': taskId,
+          'author_id': authorId,
+          'body': (cRow['body'] as String?) ?? '',
+          'created_at': (cRow['created_at'] as String?) ?? now,
+          'updated_at': (cRow['updated_at'] as String?) ?? now,
+          'version': (cRow['version'] as int?) ?? 1,
+          'deleted_at': cRow['deleted_at'] as String?,
+        };
+        if (existing.isEmpty) {
+          await txn.insert('task_comments', row);
+          changed = true;
+        } else {
+          await txn.update('task_comments', row, where: 'id = ?', whereArgs: [id]);
+          changed = true;
+        }
+      }
+    });
+    return changed;
+  }
+
+  Future<String?> _existingUserOrNull(
+    sqflite.DatabaseExecutor txn,
+    String? userId,
+  ) async {
+    final trimmed = userId?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    final rows = await txn.query(
+      'users',
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [trimmed],
+      limit: 1,
+    );
+    return rows.isNotEmpty ? trimmed : null;
   }
 
   Future<void> clearLocalData() async {

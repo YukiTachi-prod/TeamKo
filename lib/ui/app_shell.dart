@@ -31,26 +31,47 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   Timer? _syncTimer;
+  Timer? _pushDebounce;
   bool _syncing = false;
+  bool _syncQueued = false;
+  LocalDatabase? _attachedDb;
 
   @override
   void initState() {
     super.initState();
+    _attachedDb = ref.read(localDatabaseProvider);
+    _attachedDb!.onLocalDataChanged = _schedulePushSync;
     Future.microtask(_syncRemoteIfAuthenticated);
     _syncTimer = Timer.periodic(
-      const Duration(seconds: 30),
+      const Duration(seconds: 10),
       (_) => _syncRemoteIfAuthenticated(),
     );
   }
 
   @override
   void dispose() {
+    if (_attachedDb?.onLocalDataChanged == _schedulePushSync) {
+      _attachedDb?.onLocalDataChanged = null;
+    }
+    _pushDebounce?.cancel();
     _syncTimer?.cancel();
     super.dispose();
   }
 
+  void _schedulePushSync() {
+    _pushDebounce?.cancel();
+    _pushDebounce = Timer(
+      const Duration(milliseconds: 400),
+      _syncRemoteIfAuthenticated,
+    );
+  }
+
   Future<void> _syncRemoteIfAuthenticated() async {
-    if (_syncing || !mounted) return;
+    if (!mounted) return;
+    if (_syncing) {
+      _syncQueued = true;
+      return;
+    }
     _syncing = true;
     try {
       final config = await ref.read(supabaseConfigProvider.future);
@@ -62,14 +83,16 @@ class _AppShellState extends ConsumerState<AppShell> {
             db: ref.read(localDatabaseProvider),
           );
       if (summary != null && mounted) {
-        ref.invalidate(workspacesProvider);
-        ref.invalidate(membersProvider);
-        ref.invalidate(notificationsProvider);
+        invalidateWorkspaceData(ref);
       }
     } catch (_) {
       // Offline or transient failure; local SQLite remains available.
     } finally {
       _syncing = false;
+      if (_syncQueued && mounted) {
+        _syncQueued = false;
+        Future.microtask(_syncRemoteIfAuthenticated);
+      }
     }
   }
 
@@ -81,6 +104,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final notifications =
         ref.watch(notificationsProvider).asData?.value ?? const [];
     final currentUserId = supabaseConfig?.userUuid;
+    ref.read(localDatabaseProvider).activeUserId = currentUserId;
     final unreadCount = notifications
         .where(
           (n) =>

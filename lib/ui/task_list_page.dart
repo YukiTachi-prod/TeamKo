@@ -356,10 +356,15 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
                   ),
                 );
               }
+              final role =
+                  ref.watch(currentWorkspaceRoleProvider).asData?.value ??
+                  'owner';
+              final canToggle = canToggleTaskCompletion(role);
               return switch (_viewMode) {
                 TaskViewMode.list => _TaskListView(
                   items: items,
                   showProject: widget.projectId == null,
+                  canToggleComplete: canToggle,
                   onToggleComplete: _toggleComplete,
                   onOpenDetail: (task) => showTaskDetailPanel(context, task.id),
                   onEdit: (task) => _openEditor(context, task: task),
@@ -380,6 +385,8 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
                 TaskViewMode.table => _TaskTableView(
                   items: items,
                   showProject: widget.projectId == null,
+                  canToggleComplete: canToggle,
+                  onToggleComplete: _toggleComplete,
                   onOpenDetail: (task) => showTaskDetailPanel(context, task.id),
                   onStatusChanged: _moveTaskStatus,
                 ),
@@ -492,6 +499,8 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
   }
 
   Future<void> _toggleComplete(TaskRecord task) async {
+    final role = await ref.read(currentWorkspaceRoleProvider.future);
+    if (!canToggleTaskCompletion(role)) return;
     final next = task.status == 'completed' ? 'todo' : 'completed';
     await ref.read(localDatabaseProvider).updateTaskStatus(task.id, next);
     invalidateWorkspaceData(ref);
@@ -499,6 +508,8 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
 
   Future<void> _moveTaskStatus(TaskRecord task, String newStatus) async {
     if (task.status == newStatus) return;
+    final role = await ref.read(currentWorkspaceRoleProvider.future);
+    if (!canToggleTaskCompletion(role)) return;
     await ref.read(localDatabaseProvider).updateTaskStatus(task.id, newStatus);
     invalidateWorkspaceData(ref);
   }
@@ -783,6 +794,7 @@ class _TaskListView extends StatelessWidget {
   const _TaskListView({
     required this.items,
     required this.showProject,
+    required this.canToggleComplete,
     required this.onToggleComplete,
     required this.onOpenDetail,
     required this.onEdit,
@@ -792,6 +804,7 @@ class _TaskListView extends StatelessWidget {
 
   final List<TaskRecord> items;
   final bool showProject;
+  final bool canToggleComplete;
   final ValueChanged<TaskRecord> onToggleComplete;
   final ValueChanged<TaskRecord> onOpenDetail;
   final ValueChanged<TaskRecord> onEdit;
@@ -808,6 +821,7 @@ class _TaskListView extends StatelessWidget {
         return _TaskTile(
           task: task,
           showProject: showProject,
+          canToggleComplete: canToggleComplete,
           onToggleComplete: () => onToggleComplete(task),
           onOpenDetail: () => onOpenDetail(task),
           onEdit: () => onEdit(task),
@@ -973,7 +987,7 @@ class _BoardTaskCard extends StatelessWidget {
       child: InkWell(
         onTap: onOpenDetail,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1071,12 +1085,16 @@ class _TaskTableView extends StatelessWidget {
   const _TaskTableView({
     required this.items,
     required this.showProject,
+    required this.canToggleComplete,
+    required this.onToggleComplete,
     required this.onOpenDetail,
     required this.onStatusChanged,
   });
 
   final List<TaskRecord> items;
   final bool showProject;
+  final bool canToggleComplete;
+  final ValueChanged<TaskRecord> onToggleComplete;
   final ValueChanged<TaskRecord> onOpenDetail;
   final void Function(TaskRecord task, String newStatus) onStatusChanged;
 
@@ -1105,16 +1123,44 @@ class _TaskTableView extends StatelessWidget {
                 cells: [
                   DataCell(
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 280),
-                      child: Text(
-                        task.title,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w500,
-                          decoration: task.status == 'completed'
-                              ? TextDecoration.lineThrough
-                              : null,
-                        ),
+                      constraints: const BoxConstraints(maxWidth: 300),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: task.status == 'completed'
+                                ? 'Mark as To Do'
+                                : 'Mark as completed',
+                            onPressed: canToggleComplete
+                                ? () => onToggleComplete(task)
+                                : null,
+                            icon: Icon(
+                              task.status == 'completed'
+                                  ? Icons.check_circle_rounded
+                                  : Icons.radio_button_unchecked_rounded,
+                              size: 19,
+                              color: task.status == 'completed'
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              task.title,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w500,
+                                decoration: task.status == 'completed'
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1180,6 +1226,7 @@ class _TaskTile extends StatelessWidget {
   const _TaskTile({
     required this.task,
     required this.showProject,
+    required this.canToggleComplete,
     required this.onToggleComplete,
     required this.onOpenDetail,
     required this.onEdit,
@@ -1189,6 +1236,7 @@ class _TaskTile extends StatelessWidget {
 
   final TaskRecord task;
   final bool showProject;
+  final bool canToggleComplete;
   final VoidCallback onToggleComplete;
   final VoidCallback onOpenDetail;
   final VoidCallback onEdit;
@@ -1201,12 +1249,13 @@ class _TaskTile extends StatelessWidget {
     return Card(
       child: ListTile(
         onTap: onOpenDetail,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+        horizontalTitleGap: 12,
         leading: IconButton(
           tooltip: task.status == 'completed'
               ? 'Mark as To Do'
               : 'Mark as completed',
-          onPressed: onToggleComplete,
+          onPressed: canToggleComplete ? onToggleComplete : null,
           icon: Icon(
             task.status == 'completed'
                 ? Icons.check_circle_rounded

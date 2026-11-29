@@ -326,6 +326,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   }
 
   Future<void> _toggleComplete(TaskRecord task) async {
+    final role = await ref.read(currentWorkspaceRoleProvider.future);
+    if (!canToggleTaskCompletion(role)) return;
     final next = task.status == 'completed' ? 'todo' : 'completed';
     await ref.read(localDatabaseProvider).updateTaskStatus(task.id, next);
     invalidateWorkspaceData(ref);
@@ -717,6 +719,13 @@ class _SelectedDayAgenda extends StatelessWidget {
                         ),
                         child: ListTile(
                           dense: true,
+                          contentPadding: const EdgeInsets.fromLTRB(
+                            14,
+                            4,
+                            12,
+                            4,
+                          ),
+                          horizontalTitleGap: 10,
                           onTap: () => onOpenTask(task),
                           leading: IconButton(
                             visualDensity: VisualDensity.compact,

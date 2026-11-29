@@ -176,13 +176,55 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
                 children: [
-                  Text(
-                    task.title,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      decoration: task.status == 'completed'
-                          ? TextDecoration.lineThrough
-                          : null,
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final role =
+                          ref.watch(currentWorkspaceRoleProvider).asData?.value ??
+                          'owner';
+                      final canToggle = canToggleTaskCompletion(role);
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: task.status == 'completed'
+                                ? 'Mark as To Do'
+                                : 'Mark as completed',
+                            onPressed: canToggle
+                                ? () async {
+                                    final next = task.status == 'completed'
+                                        ? 'todo'
+                                        : 'completed';
+                                    await ref
+                                        .read(localDatabaseProvider)
+                                        .updateTaskStatus(task.id, next);
+                                    invalidateWorkspaceData(ref);
+                                  }
+                                : null,
+                            icon: Icon(
+                              task.status == 'completed'
+                                  ? Icons.check_circle_rounded
+                                  : Icons.radio_button_unchecked_rounded,
+                              color: task.status == 'completed'
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              task.title,
+                              style: Theme.of(context).textTheme.titleLarge
+                                  ?.copyWith(
+                                    decoration: task.status == 'completed'
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                  ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                   if (task.description.isNotEmpty) ...[
                     const SizedBox(height: 8),

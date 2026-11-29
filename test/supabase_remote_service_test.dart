@@ -168,6 +168,15 @@ void main() {
           200,
         );
       }
+      if (request.method == 'GET' &&
+          (request.url.path == '/rest/v1/projects' ||
+              request.url.path == '/rest/v1/tasks' ||
+              request.url.path == '/rest/v1/task_tags' ||
+              request.url.path == '/rest/v1/task_assignees' ||
+              request.url.path == '/rest/v1/task_tag_assignments' ||
+              request.url.path == '/rest/v1/task_comments')) {
+        return http.Response('[]', 200);
+      }
       return http.Response('Not found', 404);
     });
 
@@ -197,5 +206,162 @@ void main() {
     await db.markNotificationRead(notifId);
     final afterRead = await db.loadNotifications(userId: inviteeId);
     expect(afterRead.single.isRead, isTrue);
+  });
+
+  test('syncOnlineWorkspacesAndNotifications pushes local tasks and pulls teammate tasks', () async {
+    const remoteWsId = '99999999-8888-4777-8666-555555555555';
+    const remoteTaskId = '22222222-3333-4444-8555-666666666666';
+    final now = DateTime.now().toUtc().toIso8601String();
+
+    await db.upsertRemoteWorkspacesAndMembers(
+      workspaces: [
+        {
+          'id': remoteWsId,
+          'name': 'Thesis Group A',
+          'kind': 'shared',
+          'created_at': now,
+          'updated_at': now,
+        },
+      ],
+      members: [
+        {
+          'workspace_id': remoteWsId,
+          'user_id': ownerId,
+          'role': 'owner',
+          'joined_at': now,
+          'display_name': 'Yuki',
+        },
+        {
+          'workspace_id': remoteWsId,
+          'user_id': inviteeId,
+          'role': 'member',
+          'joined_at': now,
+          'display_name': 'Alex Kim',
+        },
+      ],
+    );
+
+    final localTaskId = await db.createTask(
+      workspaceId: remoteWsId,
+      title: 'Local task to push',
+      description: 'Created by Yuki',
+      priority: 'high',
+      status: 'todo',
+      assigneeIds: [ownerId],
+    );
+
+    const config = SupabaseConfig(
+      projectUrl: testUrl,
+      publicKey: testKey,
+      session: SupabaseAuthSession(
+        userId: ownerId,
+        email: 'yuki@example.edu',
+        displayName: 'Yuki',
+        accessToken: 'owner-token',
+        refreshToken: 'owner-refresh',
+      ),
+    );
+
+    final pushedTasks = <Map<String, dynamic>>[];
+    final client = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path == '/rest/v1/workspaces') {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': remoteWsId,
+              'name': 'Thesis Group A',
+              'kind': 'shared',
+              'created_at': now,
+              'updated_at': now,
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'GET' &&
+          request.url.path == '/rest/v1/workspace_members') {
+        return http.Response(
+          jsonEncode([
+            {
+              'workspace_id': remoteWsId,
+              'user_id': ownerId,
+              'role': 'owner',
+              'joined_at': now,
+              'users': {'display_name': 'Yuki'},
+            },
+            {
+              'workspace_id': remoteWsId,
+              'user_id': inviteeId,
+              'role': 'member',
+              'joined_at': now,
+              'users': {'display_name': 'Alex Kim'},
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'GET' && request.url.path == '/rest/v1/tasks') {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': remoteTaskId,
+              'workspace_id': remoteWsId,
+              'project_id': null,
+              'parent_task_id': null,
+              'title': 'Teammate remote task',
+              'description': 'Created by Alex',
+              'status': 'in_progress',
+              'priority': 'urgent',
+              'due_at': null,
+              'created_by': inviteeId,
+              'modified_by': inviteeId,
+              'created_at': now,
+              'updated_at': now,
+              'version': 1,
+              'deleted_at': null,
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'POST' && request.url.path == '/rest/v1/tasks') {
+        pushedTasks.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response('', 201);
+      }
+      if (request.method == 'GET' &&
+          request.url.path == '/rest/v1/task_assignees') {
+        return http.Response(
+          jsonEncode([
+            {
+              'task_id': remoteTaskId,
+              'user_id': inviteeId,
+              'assigned_at': now,
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'GET') {
+        return http.Response('[]', 200);
+      }
+      return http.Response('', 204);
+    });
+
+    final service = SupabaseRemoteService(client: client);
+    await service.syncOnlineWorkspacesAndNotifications(config: config, db: db);
+
+    expect(pushedTasks, hasLength(1));
+    expect(pushedTasks.single['id'], localTaskId);
+    expect(pushedTasks.single['title'], 'Local task to push');
+
+    final tasks = await db.loadTasks(
+      workspaceId: remoteWsId,
+      assignedToMe: false,
+    );
+    expect(tasks, hasLength(2));
+    final pulled = tasks.firstWhere((t) => t.id == remoteTaskId);
+    expect(pulled.title, 'Teammate remote task');
+    expect(pulled.status, 'in_progress');
+    expect(pulled.assigneeNames, ['Alex Kim']);
   });
 }
