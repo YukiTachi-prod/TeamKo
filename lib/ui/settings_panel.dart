@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/local_database.dart';
 import '../data/supabase_config.dart';
+import '../data/supabase_remote_service.dart';
 import 'flat_components.dart';
 import 'theme.dart';
 
@@ -22,13 +23,26 @@ class SettingsPanel extends ConsumerStatefulWidget {
 class _SettingsPanelState extends ConsumerState<SettingsPanel> {
   final _urlController = TextEditingController();
   final _publicKeyController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _displayNameController = TextEditingController();
   bool _loading = true;
   bool _saving = false;
   bool _checkingConnection = false;
   bool _showPublicKey = false;
+  bool _showPassword = false;
+  bool _isSignUpMode = false;
+  bool _authBusy = false;
+  String _savedUrl = '';
+  String _savedPublicKey = '';
   String? _connectionMessage;
-  String? _userUuid;
+  String? _authMessage;
+  bool _authMessageIsError = false;
+  SupabaseAuthSession? _session;
   DateTime? _lastSuccessfulCheck;
+
+  bool get _hasSavedSupabaseConfig =>
+      _savedUrl.trim().isNotEmpty && _savedPublicKey.trim().isNotEmpty;
 
   @override
   void initState() {
@@ -40,6 +54,9 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
   void dispose() {
     _urlController.dispose();
     _publicKeyController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    _displayNameController.dispose();
     super.dispose();
   }
 
@@ -48,14 +65,16 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     final url = preferences.getString(kSupabaseUrlKey) ?? '';
     final key = preferences.getString(kSupabasePublicKey) ?? '';
     final configured = url.trim().isNotEmpty && key.trim().isNotEmpty;
-    final userUuid = configured
-        ? await ensureSupabaseUserUuid(preferences)
+    final session = configured
+        ? SupabaseAuthService.loadSession(preferences)
         : null;
     if (!mounted) return;
     setState(() {
       _urlController.text = url;
       _publicKeyController.text = key;
-      _userUuid = userUuid;
+      _savedUrl = url;
+      _savedPublicKey = key;
+      _session = session;
       final lastCheck = preferences.getString(kSupabaseLastConnectionKey);
       _lastSuccessfulCheck = lastCheck == null
           ? null
@@ -289,64 +308,6 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
-                        if (_userUuid != null) ...[
-                          const SizedBox(height: 16),
-                          Text(
-                            'Your member UUID',
-                            style: Theme.of(context).textTheme.labelMedium,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Share this UUID so teammates can add you to an online workspace.',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                            decoration: BoxDecoration(
-                              color: p.subtleSurface,
-                              borderRadius: BorderRadius.circular(
-                                TaskspaceTheme.controlRadius,
-                              ),
-                              border: Border.all(color: p.border),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: SelectableText(
-                                    _userUuid!,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          fontFamily: 'monospace',
-                                          color: p.textPrimary,
-                                        ),
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Copy UUID',
-                                  onPressed: () {
-                                    Clipboard.setData(
-                                      ClipboardData(text: _userUuid!),
-                                    );
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('Copied your UUID'),
-                                        duration: Duration(seconds: 2),
-                                      ),
-                                    );
-                                  },
-                                  icon: Icon(
-                                    Icons.copy_rounded,
-                                    size: 18,
-                                    color: p.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
                         const SizedBox(height: 6),
                         Align(
                           alignment: Alignment.centerLeft,
@@ -360,6 +321,10 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                       ],
                     ),
                   ),
+                  if (_hasSavedSupabaseConfig) ...[
+                    const SizedBox(height: 12),
+                    _buildSupabaseAccountCard(context, p),
+                  ],
                   const SizedBox(height: 12),
                   FlatCard(
                     padding: const EdgeInsets.all(16),
@@ -414,13 +379,21 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
 
     setState(() => _saving = true);
     final preferences = await SharedPreferences.getInstance();
+    final urlChanged = _savedUrl.trim() != url;
     await preferences.setString(kSupabaseUrlKey, url);
     await preferences.setString(kSupabasePublicKey, publicKey);
-    final userUuid = await ensureSupabaseUserUuid(preferences);
+    if (urlChanged) {
+      await SupabaseAuthService.clearSession(preferences);
+    }
     ref.invalidate(supabaseConfigProvider);
     if (mounted) {
       setState(() {
-        _userUuid = userUuid;
+        _savedUrl = url;
+        _savedPublicKey = publicKey;
+        if (urlChanged) {
+          _session = null;
+          _authMessage = null;
+        }
         _saving = false;
         _connectionMessage = 'Configuration saved on this device.';
       });
@@ -459,9 +432,12 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final now = DateTime.now();
         final preferences = await SharedPreferences.getInstance();
+        final urlChanged = _savedUrl.trim() != url;
         await preferences.setString(kSupabaseUrlKey, url);
         await preferences.setString(kSupabasePublicKey, publicKey);
-        final userUuid = await ensureSupabaseUserUuid(preferences);
+        if (urlChanged) {
+          await SupabaseAuthService.clearSession(preferences);
+        }
         await preferences.setString(
           kSupabaseLastConnectionKey,
           now.toUtc().toIso8601String(),
@@ -469,7 +445,12 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
         ref.invalidate(supabaseConfigProvider);
         if (mounted) {
           setState(() {
-            _userUuid = userUuid;
+            _savedUrl = url;
+            _savedPublicKey = publicKey;
+            if (urlChanged) {
+              _session = null;
+              _authMessage = null;
+            }
             _lastSuccessfulCheck = now;
             _connectionMessage =
                 'Connection check passed and configuration saved.';
@@ -563,17 +544,29 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
 
   Future<void> _disconnect() async {
     setState(() => _saving = true);
+    if (_session != null) {
+      await ref
+          .read(supabaseAuthServiceProvider)
+          .signOut(
+            projectUrl: _savedUrl,
+            publicKey: _savedPublicKey,
+            accessToken: _session?.accessToken,
+          );
+    }
     final preferences = await SharedPreferences.getInstance();
     await preferences.remove(kSupabaseUrlKey);
     await preferences.remove(kSupabasePublicKey);
     await preferences.remove(kSupabaseLastConnectionKey);
-    await preferences.remove(kSupabaseUserUuidKey);
+    await SupabaseAuthService.clearSession(preferences);
     ref.invalidate(supabaseConfigProvider);
     if (mounted) {
       setState(() {
         _urlController.clear();
         _publicKeyController.clear();
-        _userUuid = null;
+        _savedUrl = '';
+        _savedPublicKey = '';
+        _session = null;
+        _authMessage = null;
         _lastSuccessfulCheck = null;
         _connectionMessage = 'Connection configuration cleared.';
         _saving = false;
@@ -613,7 +606,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     await preferences.remove(kSupabaseUrlKey);
     await preferences.remove(kSupabasePublicKey);
     await preferences.remove(kSupabaseLastConnectionKey);
-    await preferences.remove(kSupabaseUserUuidKey);
+    await SupabaseAuthService.clearSession(preferences);
     ref.invalidate(supabaseConfigProvider);
     ref.read(activeWorkspaceIdProvider.notifier).select(null);
     invalidateWorkspaceData(ref);
@@ -621,7 +614,10 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
       setState(() {
         _urlController.clear();
         _publicKeyController.clear();
-        _userUuid = null;
+        _savedUrl = '';
+        _savedPublicKey = '';
+        _session = null;
+        _authMessage = null;
         _lastSuccessfulCheck = null;
         _connectionMessage = null;
         _saving = false;
@@ -634,5 +630,295 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
 
   void _showMessage(String message) {
     setState(() => _connectionMessage = message);
+  }
+
+  Widget _buildSupabaseAccountCard(BuildContext context, TaskspacePalette p) {
+    final session = _session;
+    return FlatCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Supabase account',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 6),
+          if (session == null) ...[
+            Text(
+              'Sign in or create an account in your Supabase project to get your member UUID and unlock online workspaces.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 14),
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              selected: {_isSignUpMode},
+              onSelectionChanged: (selection) => setState(() {
+                _isSignUpMode = selection.first;
+                _authMessage = null;
+              }),
+              segments: const [
+                ButtonSegment(value: false, label: Text('Sign in')),
+                ButtonSegment(value: true, label: Text('Create account')),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (_isSignUpMode) ...[
+              TextField(
+                controller: _displayNameController,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Display name',
+                  hintText: 'Your name for teammates',
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                labelText: 'Email',
+                hintText: 'you@example.com',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _passwordController,
+              obscureText: !_showPassword,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                labelText: 'Password',
+                helperText: _isSignUpMode
+                    ? 'Minimum 6 characters.'
+                    : null,
+                suffixIcon: IconButton(
+                  tooltip: _showPassword ? 'Hide password' : 'Show password',
+                  onPressed: () =>
+                      setState(() => _showPassword = !_showPassword),
+                  icon: Icon(
+                    _showPassword
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            FilledButton(
+              onPressed: _authBusy ? null : _submitAuth,
+              child: Text(
+                _authBusy
+                    ? (_isSignUpMode ? 'Creating account…' : 'Signing in…')
+                    : (_isSignUpMode ? 'Create account' : 'Sign in'),
+              ),
+            ),
+            if (_authMessage != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _authMessage!,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: _authMessageIsError ? p.negative : p.positive,
+                ),
+              ),
+            ],
+          ] else ...[
+            Text(
+              'Signed in as ${session.displayName}${session.email.isNotEmpty ? ' (${session.email})' : ''}.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Your Supabase UUID',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Share this UUID so teammates can add you to an online workspace.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+              decoration: BoxDecoration(
+                color: p.subtleSurface,
+                borderRadius: BorderRadius.circular(
+                  TaskspaceTheme.controlRadius,
+                ),
+                border: Border.all(color: p.border),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SelectableText(
+                      session.userId,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Copy UUID',
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: session.userId));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Copied your UUID'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    icon: Icon(
+                      Icons.copy_rounded,
+                      size: 18,
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: _authBusy ? null : _signOut,
+                icon: const Icon(Icons.logout_rounded, size: 17),
+                label: Text(_authBusy ? 'Signing out…' : 'Sign out'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _submitAuth() async {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() {
+        _authMessage = 'Enter a valid email address.';
+        _authMessageIsError = true;
+      });
+      return;
+    }
+    if (password.length < 6) {
+      setState(() {
+        _authMessage = 'Password must be at least 6 characters.';
+        _authMessageIsError = true;
+      });
+      return;
+    }
+
+    setState(() {
+      _authBusy = true;
+      _authMessage = null;
+      _authMessageIsError = false;
+    });
+
+    final authService = ref.read(supabaseAuthServiceProvider);
+    try {
+      if (_isSignUpMode) {
+        final result = await authService.signUp(
+          projectUrl: _savedUrl,
+          publicKey: _savedPublicKey,
+          email: email,
+          password: password,
+          displayName: _displayNameController.text,
+        );
+        ref.invalidate(supabaseConfigProvider);
+        if (result.session != null) {
+          final updatedConfig = SupabaseConfig(
+            projectUrl: _savedUrl,
+            publicKey: _savedPublicKey,
+            session: result.session,
+          );
+          await ref
+              .read(supabaseRemoteServiceProvider)
+              .syncOnlineWorkspacesAndNotifications(
+                config: updatedConfig,
+                db: ref.read(localDatabaseProvider),
+              );
+          invalidateWorkspaceData(ref);
+        }
+        if (!mounted) return;
+        setState(() {
+          _authBusy = false;
+          if (result.session != null) {
+            _session = result.session;
+            _passwordController.clear();
+            _authMessage = null;
+          } else {
+            _authMessage =
+                'Account created. Confirm your email in Supabase, then sign in.';
+            _authMessageIsError = false;
+            _isSignUpMode = false;
+          }
+        });
+      } else {
+        final session = await authService.signIn(
+          projectUrl: _savedUrl,
+          publicKey: _savedPublicKey,
+          email: email,
+          password: password,
+        );
+        ref.invalidate(supabaseConfigProvider);
+        final updatedConfig = SupabaseConfig(
+          projectUrl: _savedUrl,
+          publicKey: _savedPublicKey,
+          session: session,
+        );
+        await ref
+            .read(supabaseRemoteServiceProvider)
+            .syncOnlineWorkspacesAndNotifications(
+              config: updatedConfig,
+              db: ref.read(localDatabaseProvider),
+            );
+        invalidateWorkspaceData(ref);
+        if (!mounted) return;
+        setState(() {
+          _authBusy = false;
+          _session = session;
+          _passwordController.clear();
+          _authMessage = null;
+        });
+      }
+    } on SupabaseAuthException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _authBusy = false;
+        _authMessage = error.message;
+        _authMessageIsError = true;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _authBusy = false;
+        _authMessage = 'Authentication failed: $error';
+        _authMessageIsError = true;
+      });
+    }
+  }
+
+  Future<void> _signOut() async {
+    setState(() => _authBusy = true);
+    await ref
+        .read(supabaseAuthServiceProvider)
+        .signOut(
+          projectUrl: _savedUrl,
+          publicKey: _savedPublicKey,
+          accessToken: _session?.accessToken,
+        );
+    ref.invalidate(supabaseConfigProvider);
+    if (!mounted) return;
+    setState(() {
+      _session = null;
+      _authBusy = false;
+      _authMessage = 'Signed out.';
+      _authMessageIsError = false;
+    });
   }
 }

@@ -210,6 +210,82 @@ class ActivityLogRecord {
   }
 }
 
+class NotificationRecord {
+  const NotificationRecord({
+    required this.id,
+    required this.workspaceId,
+    required this.userId,
+    this.taskId,
+    required this.kind,
+    required this.payload,
+    required this.createdAt,
+    this.readAt,
+  });
+
+  final String id;
+  final String workspaceId;
+  final String userId;
+  final String? taskId;
+  final String kind;
+  final Map<String, Object?> payload;
+  final DateTime createdAt;
+  final DateTime? readAt;
+
+  bool get isRead => readAt != null;
+
+  String get workspaceName =>
+      (payload['workspace_name'] as String?)?.trim().isNotEmpty == true
+      ? (payload['workspace_name']! as String).trim()
+      : 'Online workspace';
+
+  String get title => switch (kind) {
+    'workspace_invite' => 'Added to $workspaceName',
+    _ => 'Workspace notification',
+  };
+
+  String get message {
+    if (kind == 'workspace_invite') {
+      final inviter = (payload['invited_by'] as String?)?.trim();
+      final role = (payload['role'] as String?)?.trim();
+      final rolePart = role != null && role.isNotEmpty
+          ? ' as ${memberRoleLabel(role)}'
+          : '';
+      if (inviter != null && inviter.isNotEmpty) {
+        return '$inviter invited you to “$workspaceName”$rolePart.';
+      }
+      return 'You were invited to “$workspaceName”$rolePart.';
+    }
+    return (payload['message'] as String?) ?? 'You have a new notification.';
+  }
+
+  factory NotificationRecord.fromMap(Map<String, Object?> row) {
+    Map<String, Object?> parsed = const {};
+    final raw = row['payload_json'];
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          parsed = decoded;
+        }
+      } catch (_) {}
+    } else if (raw is Map<String, dynamic>) {
+      parsed = raw;
+    }
+    return NotificationRecord(
+      id: row['id']! as String,
+      workspaceId: row['workspace_id']! as String,
+      userId: row['user_id']! as String,
+      taskId: row['task_id'] as String?,
+      kind: row['kind']! as String,
+      payload: parsed,
+      createdAt: DateTime.parse(row['created_at']! as String).toLocal(),
+      readAt: row['read_at'] == null
+          ? null
+          : DateTime.parse(row['read_at']! as String).toLocal(),
+    );
+  }
+}
+
 class SavedViewRecord {
   const SavedViewRecord({
     required this.id,

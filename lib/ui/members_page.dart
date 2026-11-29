@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../data/local_database.dart';
 import '../data/supabase_config.dart';
+import '../data/supabase_remote_service.dart';
 import 'flat_components.dart';
 import 'theme.dart';
 
@@ -15,10 +18,10 @@ class MembersPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final workspaceAsync = ref.watch(currentWorkspaceProvider);
     final membersAsync = ref.watch(membersProvider);
-    final supabaseConfigured =
-        ref.watch(supabaseConfigProvider).asData?.value.isConfigured ?? false;
+    final supabaseConfig = ref.watch(supabaseConfigProvider).asData?.value;
+    final supabaseAuthenticated = supabaseConfig?.isAuthenticated ?? false;
     final isOnlineWorkspace = workspaceAsync.asData?.value.isOnline ?? false;
-    final canAddMembers = isOnlineWorkspace && supabaseConfigured;
+    final canAddMembers = isOnlineWorkspace && supabaseAuthenticated;
     final p = context.palette;
 
     return Scaffold(
@@ -46,9 +49,9 @@ class MembersPage extends ConsumerWidget {
                               workspaceAsync.when(
                                 data: (ws) => !ws.isOnline
                                     ? 'Local workspace — only you have access. Adding members is only available in online workspaces.'
-                                    : supabaseConfigured
-                                    ? 'Online workspace members in ${ws.name}. Add teammates using their UUID.'
-                                    : 'Set up your Supabase URL and key in Settings to add members to this online workspace.',
+                                    : supabaseAuthenticated
+                                    ? 'Online workspace members in ${ws.name}. Add teammates using their Supabase UUID.'
+                                    : 'Sign in to your Supabase account in Settings to add members to this online workspace.',
                                 loading: () => 'Workspace members.',
                                 error: (_, _) => 'Workspace members.',
                               ),
@@ -227,6 +230,25 @@ class MembersPage extends ConsumerWidget {
                                                       userId: member.userId,
                                                       role: role,
                                                     );
+                                                if (isOnlineWorkspace &&
+                                                    supabaseConfig != null &&
+                                                    supabaseConfig
+                                                        .isAuthenticated) {
+                                                  unawaited(
+                                                    ref
+                                                        .read(
+                                                          supabaseRemoteServiceProvider,
+                                                        )
+                                                        .updateRemoteMemberRole(
+                                                          config:
+                                                              supabaseConfig,
+                                                          workspaceId: member
+                                                              .workspaceId,
+                                                          userId: member.userId,
+                                                          role: role,
+                                                        ),
+                                                  );
+                                                }
                                                 ref.invalidate(membersProvider);
                                               },
                                       ),
@@ -264,20 +286,23 @@ class MembersPage extends ConsumerWidget {
 
   Future<void> _openAddMemberDialog(BuildContext context, WidgetRef ref) async {
     final workspace = await ref.read(currentWorkspaceProvider.future);
-    final supabaseConfigured =
-        (await ref.read(supabaseConfigProvider.future)).isConfigured;
-    if (!context.mounted || !workspace.isOnline || !supabaseConfigured) return;
+    final supabaseConfig = await ref.read(supabaseConfigProvider.future);
+    if (!context.mounted ||
+        !workspace.isOnline ||
+        !supabaseConfig.isAuthenticated) {
+      return;
+    }
     final uuidController = TextEditingController();
-    final nameController = TextEditingController();
     final formKey = GlobalKey<FormState>();
     var role = 'member';
+    var submitting = false;
     String? submitError;
 
-    final added = await showDialog<bool>(
+    final addedName = await showDialog<String?>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          title: const Text('Add member by UUID'),
+          title: const Text('Invite member by UUID'),
           content: SizedBox(
             width: 420,
             child: Form(
@@ -292,8 +317,10 @@ class MembersPage extends ConsumerWidget {
                     autocorrect: false,
                     enableSuggestions: false,
                     decoration: const InputDecoration(
-                      labelText: 'Member UUID',
+                      labelText: 'Supabase User UUID',
                       hintText: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
+                      helperText:
+                          'Their display name is fetched automatically from Supabase.',
                     ),
                     validator: (value) {
                       final trimmed = (value ?? '').trim();
@@ -307,15 +334,6 @@ class MembersPage extends ConsumerWidget {
                     },
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: nameController,
-                    maxLength: 80,
-                    decoration: const InputDecoration(
-                      labelText: 'Display name (optional)',
-                      hintText: 'Classmate or teammate name',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: role,
                     decoration: const InputDecoration(labelText: 'Role'),
@@ -327,7 +345,9 @@ class MembersPage extends ConsumerWidget {
                           ),
                         )
                         .toList(),
-                    onChanged: (value) => setState(() => role = value!),
+                    onChanged: submitting
+                        ? null
+                        : (value) => setState(() => role = value!),
                   ),
                   if (submitError != null) ...[
                     const SizedBox(height: 12),
@@ -344,39 +364,75 @@ class MembersPage extends ConsumerWidget {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
+              onPressed: submitting
+                  ? null
+                  : () => Navigator.of(context).pop(null),
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                setState(() => submitError = null);
-                try {
-                  await ref
-                      .read(localDatabaseProvider)
-                      .addMemberByUuid(
-                        workspaceId: workspace.id,
-                        userId: uuidController.text,
-                        displayName: nameController.text,
-                        role: role,
-                      );
-                  if (context.mounted) Navigator.of(context).pop(true);
-                } on StateError catch (e) {
-                  setState(() => submitError = e.message);
-                } on ArgumentError catch (e) {
-                  setState(() => submitError = '${e.message}');
-                }
-              },
-              child: const Text('Add member'),
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setState(() {
+                        submitting = true;
+                        submitError = null;
+                      });
+                      try {
+                        final remoteName = await ref
+                            .read(supabaseRemoteServiceProvider)
+                            .inviteMemberByUuid(
+                              config: supabaseConfig,
+                              workspace: workspace,
+                              userId: uuidController.text,
+                              role: role,
+                            );
+                        await ref
+                            .read(localDatabaseProvider)
+                            .addMemberByUuid(
+                              workspaceId: workspace.id,
+                              userId: uuidController.text,
+                              displayName: remoteName,
+                              role: role,
+                            );
+                        if (context.mounted) {
+                          Navigator.of(context).pop(remoteName);
+                        }
+                      } on SupabaseRemoteException catch (e) {
+                        setState(() {
+                          submitting = false;
+                          submitError = e.message;
+                        });
+                      } on StateError catch (e) {
+                        setState(() {
+                          submitting = false;
+                          submitError = e.message;
+                        });
+                      } on ArgumentError catch (e) {
+                        setState(() {
+                          submitting = false;
+                          submitError = '${e.message}';
+                        });
+                      }
+                    },
+              child: Text(submitting ? 'Inviting…' : 'Invite member'),
             ),
           ],
         ),
       ),
     );
     uuidController.dispose();
-    nameController.dispose();
-    if (added == true) {
+    if (addedName != null) {
       ref.invalidate(membersProvider);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Invited $addedName and sent a workspace notification.',
+            ),
+          ),
+        );
+      }
     }
   }
 
@@ -412,6 +468,18 @@ class MembersPage extends ConsumerWidget {
     await ref
         .read(localDatabaseProvider)
         .removeMember(workspaceId: member.workspaceId, userId: member.userId);
+    final config = await ref.read(supabaseConfigProvider.future);
+    if (config.isAuthenticated) {
+      unawaited(
+        ref
+            .read(supabaseRemoteServiceProvider)
+            .removeRemoteMember(
+              config: config,
+              workspaceId: member.workspaceId,
+              userId: member.userId,
+            ),
+      );
+    }
     invalidateWorkspaceData(ref);
   }
 }

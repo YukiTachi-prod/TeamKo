@@ -129,6 +129,10 @@ final taskActivityProvider =
       return ref.watch(localDatabaseProvider).loadTaskActivity(taskId);
     });
 
+final notificationsProvider = FutureProvider<List<NotificationRecord>>((ref) {
+  return ref.watch(localDatabaseProvider).loadNotifications();
+});
+
 void invalidateWorkspaceData(WidgetRef ref) {
   ref.invalidate(workspacesProvider);
   ref.invalidate(currentWorkspaceProvider);
@@ -144,6 +148,7 @@ void invalidateWorkspaceData(WidgetRef ref) {
   ref.invalidate(subtasksProvider);
   ref.invalidate(taskCommentsProvider);
   ref.invalidate(taskActivityProvider);
+  ref.invalidate(notificationsProvider);
 }
 
 class LocalDatabase {
@@ -382,12 +387,13 @@ class LocalDatabase {
     );
   }
 
+  static const _localUserId = 'local-user';
+
   static Future<void> _seedInitialWorkspace(sqflite.DatabaseExecutor db) async {
     final now = DateTime.now().toUtc().toIso8601String();
-    final userId = _uuid.v4();
     final workspaceId = _uuid.v4();
     await db.insert('users', {
-      'id': userId,
+      'id': _localUserId,
       'display_name': 'You',
       'created_at': now,
     });
@@ -399,7 +405,7 @@ class LocalDatabase {
     });
     await db.insert('workspace_members', {
       'workspace_id': workspaceId,
-      'user_id': userId,
+      'user_id': _localUserId,
       'role': 'owner',
       'joined_at': now,
     });
@@ -476,6 +482,7 @@ class LocalDatabase {
     String name, {
     String kind = 'local',
     String? ownerUserId,
+    String? ownerDisplayName,
   }) async {
     final normalized = name.trim();
     if (normalized.isEmpty) {
@@ -494,6 +501,9 @@ class LocalDatabase {
     final useRequestedOwner =
         requestedOwner != null &&
         Uuid.isValidUUID(fromString: requestedOwner);
+    final resolvedOwnerName = (ownerDisplayName ?? '').trim().isNotEmpty
+        ? ownerDisplayName!.trim()
+        : 'You';
     late final String ownerId;
     if (useRequestedOwner) {
       ownerId = requestedOwner;
@@ -519,9 +529,16 @@ class LocalDatabase {
         if (existing.isEmpty) {
           await txn.insert('users', {
             'id': ownerId,
-            'display_name': 'You',
+            'display_name': resolvedOwnerName,
             'created_at': now,
           });
+        } else if ((ownerDisplayName ?? '').trim().isNotEmpty) {
+          await txn.update(
+            'users',
+            {'display_name': resolvedOwnerName},
+            where: 'id = ?',
+            whereArgs: [ownerId],
+          );
         }
       }
       await txn.insert('workspaces', {
@@ -2010,6 +2027,225 @@ class LocalDatabase {
 
   Future<void> deleteSavedView(String id) async {
     await _database.delete('saved_views', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remote workspace sync & notifications
+  // ---------------------------------------------------------------------------
+
+  Future<void> upsertRemoteWorkspacesAndMembers({
+    required List<Map<String, Object?>> workspaces,
+    required List<Map<String, Object?>> members,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    await _database.transaction((txn) async {
+      for (final ws in workspaces) {
+        final id = (ws['id'] as String?)?.trim();
+        final name = (ws['name'] as String?)?.trim();
+        if (id == null || id.isEmpty || name == null || name.isEmpty) continue;
+        final kind = ws['kind'] == 'local' ? 'local' : 'shared';
+        final createdAt = (ws['created_at'] as String?) ?? now;
+        final updatedAt = (ws['updated_at'] as String?) ?? now;
+        final existing = await txn.query(
+          'workspaces',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('workspaces', {
+            'id': id,
+            'name': name,
+            'kind': kind,
+            'created_at': createdAt,
+            'updated_at': updatedAt,
+            'deleted_at': null,
+          });
+        } else {
+          await txn.update(
+            'workspaces',
+            {
+              'name': name,
+              'kind': kind,
+              'updated_at': updatedAt,
+              'deleted_at': null,
+            },
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        }
+      }
+
+      for (final m in members) {
+        final workspaceId = (m['workspace_id'] as String?)?.trim();
+        final userId = (m['user_id'] as String?)?.trim();
+        final role = (m['role'] as String?)?.trim() ?? 'member';
+        if (workspaceId == null ||
+            workspaceId.isEmpty ||
+            userId == null ||
+            userId.isEmpty ||
+            !kMemberRoles.contains(role)) {
+          continue;
+        }
+        final joinedAt = (m['joined_at'] as String?) ?? now;
+        final displayName =
+            ((m['display_name'] as String?)?.trim().isNotEmpty == true)
+            ? (m['display_name']! as String).trim()
+            : 'Member ${userId.substring(0, userId.length >= 8 ? 8 : userId.length)}';
+
+        final existingUser = await txn.query(
+          'users',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [userId],
+          limit: 1,
+        );
+        if (existingUser.isEmpty) {
+          await txn.insert('users', {
+            'id': userId,
+            'display_name': displayName,
+            'created_at': joinedAt,
+          });
+        } else {
+          await txn.update(
+            'users',
+            {'display_name': displayName},
+            where: 'id = ?',
+            whereArgs: [userId],
+          );
+        }
+
+        final existingMember = await txn.query(
+          'workspace_members',
+          columns: ['user_id'],
+          where: 'workspace_id = ? AND user_id = ?',
+          whereArgs: [workspaceId, userId],
+          limit: 1,
+        );
+        if (existingMember.isEmpty) {
+          await txn.insert('workspace_members', {
+            'workspace_id': workspaceId,
+            'user_id': userId,
+            'role': role,
+            'joined_at': joinedAt,
+          });
+        } else {
+          await txn.update(
+            'workspace_members',
+            {'role': role},
+            where: 'workspace_id = ? AND user_id = ?',
+            whereArgs: [workspaceId, userId],
+          );
+        }
+      }
+    });
+  }
+
+  Future<List<NotificationRecord>> loadNotifications({String? userId}) async {
+    final rows = await _database.query(
+      'notifications',
+      where: userId != null ? 'user_id = ?' : null,
+      whereArgs: userId != null ? [userId] : null,
+      orderBy: 'created_at DESC',
+      limit: 50,
+    );
+    return rows.map(NotificationRecord.fromMap).toList(growable: false);
+  }
+
+  Future<void> upsertNotifications(
+    List<Map<String, Object?>> notifications,
+  ) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    await _database.transaction((txn) async {
+      for (final n in notifications) {
+        final id = (n['id'] as String?)?.trim();
+        final workspaceId = (n['workspace_id'] as String?)?.trim();
+        final userId = (n['user_id'] as String?)?.trim();
+        final kind = (n['kind'] as String?)?.trim();
+        if (id == null ||
+            id.isEmpty ||
+            workspaceId == null ||
+            workspaceId.isEmpty ||
+            userId == null ||
+            userId.isEmpty ||
+            kind == null ||
+            kind.isEmpty) {
+          continue;
+        }
+        // Only insert if referenced workspace and user exist locally.
+        final wsExists = await txn.query(
+          'workspaces',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [workspaceId],
+          limit: 1,
+        );
+        final userExists = await txn.query(
+          'users',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [userId],
+          limit: 1,
+        );
+        if (wsExists.isEmpty || userExists.isEmpty) continue;
+
+        final rawPayload = n['payload_json'];
+        final payloadJson = rawPayload is String
+            ? rawPayload
+            : jsonEncode(rawPayload is Map ? rawPayload : const {});
+        final createdAt = (n['created_at'] as String?) ?? now;
+        final readAt = n['read_at'] as String?;
+        final taskId = n['task_id'] as String?;
+
+        final existing = await txn.query(
+          'notifications',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('notifications', {
+            'id': id,
+            'workspace_id': workspaceId,
+            'user_id': userId,
+            'task_id': taskId,
+            'kind': kind,
+            'payload_json': payloadJson,
+            'created_at': createdAt,
+            'read_at': readAt,
+          });
+        } else {
+          await txn.update(
+            'notifications',
+            {'payload_json': payloadJson, 'read_at': readAt},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        }
+      }
+    });
+  }
+
+  Future<void> markNotificationRead(String notificationId) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    await _database.update(
+      'notifications',
+      {'read_at': now},
+      where: 'id = ? AND read_at IS NULL',
+      whereArgs: [notificationId],
+    );
+  }
+
+  Future<void> markAllNotificationsRead({String? userId}) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    await _database.update(
+      'notifications',
+      {'read_at': now},
+      where: userId != null ? 'user_id = ? AND read_at IS NULL' : 'read_at IS NULL',
+      whereArgs: userId != null ? [userId] : null,
+    );
   }
 
   Future<void> clearLocalData() async {

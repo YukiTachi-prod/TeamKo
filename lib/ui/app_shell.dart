@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/local_database.dart';
 import '../data/supabase_config.dart';
+import '../data/supabase_remote_service.dart';
 import 'flat_components.dart';
 import 'settings_panel.dart';
 import 'theme.dart';
@@ -27,11 +30,63 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
+  Timer? _syncTimer;
+  bool _syncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(_syncRemoteIfAuthenticated);
+    _syncTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _syncRemoteIfAuthenticated(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _syncTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _syncRemoteIfAuthenticated() async {
+    if (_syncing || !mounted) return;
+    _syncing = true;
+    try {
+      final config = await ref.read(supabaseConfigProvider.future);
+      if (!config.isAuthenticated || !mounted) return;
+      final summary = await ref
+          .read(supabaseRemoteServiceProvider)
+          .syncOnlineWorkspacesAndNotifications(
+            config: config,
+            db: ref.read(localDatabaseProvider),
+          );
+      if (summary != null && mounted) {
+        ref.invalidate(workspacesProvider);
+        ref.invalidate(membersProvider);
+        ref.invalidate(notificationsProvider);
+      }
+    } catch (_) {
+      // Offline or transient failure; local SQLite remains available.
+    } finally {
+      _syncing = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final location = GoRouterState.of(context).uri.path;
     final currentWorkspace = ref.watch(currentWorkspaceProvider).asData?.value;
+    final supabaseConfig = ref.watch(supabaseConfigProvider).asData?.value;
+    final notifications =
+        ref.watch(notificationsProvider).asData?.value ?? const [];
+    final currentUserId = supabaseConfig?.userUuid;
+    final unreadCount = notifications
+        .where(
+          (n) =>
+              !n.isRead && (currentUserId == null || n.userId == currentUserId),
+        )
+        .length;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -90,6 +145,15 @@ class _AppShellState extends ConsumerState<AppShell> {
               ),
               actions: [
                 IconButton(
+                  tooltip: 'Notifications',
+                  onPressed: () => _openNotificationsDialog(context),
+                  icon: Badge(
+                    isLabelVisible: unreadCount > 0,
+                    label: Text('$unreadCount'),
+                    child: const Icon(Icons.notifications_outlined),
+                  ),
+                ),
+                IconButton(
                   tooltip: 'Settings',
                   onPressed: _openSettings,
                   icon: const Icon(Icons.settings_outlined),
@@ -130,7 +194,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                   workspaceName:
                       currentWorkspace?.name ?? 'Personal Workspace',
                   workspaceKind: currentWorkspace?.kind ?? 'local',
+                  unreadNotifications: unreadCount,
                   onWorkspacePressed: () => _openWorkspacePicker(context),
+                  onNotificationsPressed: () =>
+                      _openNotificationsDialog(context),
                   onSettingsPressed: _openSettings,
                 ),
               ),
@@ -159,6 +226,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   Future<void> _openWorkspacePicker(BuildContext context) async {
+    await _syncRemoteIfAuthenticated();
     final workspaces = await ref.read(workspacesProvider.future);
     final active = await ref.read(currentWorkspaceProvider.future);
     if (!context.mounted) return;
@@ -259,9 +327,197 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
+  Future<void> _openNotificationsDialog(BuildContext context) async {
+    unawaited(_syncRemoteIfAuthenticated());
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Consumer(
+        builder: (context, ref, _) {
+          final p = context.palette;
+          final supabaseConfig = ref.watch(supabaseConfigProvider).asData?.value;
+          final currentUserId = supabaseConfig?.userUuid;
+          final notificationsAsync = ref.watch(notificationsProvider);
+          final allItems = notificationsAsync.asData?.value ?? const [];
+          final items = currentUserId == null
+              ? allItems
+              : allItems.where((n) => n.userId == currentUserId).toList();
+          final hasUnread = items.any((n) => !n.isRead);
+
+          return AlertDialog(
+            title: Row(
+              children: [
+                const Expanded(child: Text('Notifications')),
+                IconButton(
+                  tooltip: 'Refresh',
+                  onPressed: _syncRemoteIfAuthenticated,
+                  icon: const Icon(Icons.refresh_rounded, size: 20),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 420,
+              child: notificationsAsync.when(
+                loading: () => const SizedBox(
+                  height: 120,
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+                error: (_, _) => const Text('Could not load notifications.'),
+                data: (_) {
+                  if (items.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      child: Text(
+                        supabaseConfig?.isAuthenticated == true
+                            ? 'No notifications yet. Workspace invites will show up here.'
+                            : 'Sign in to Supabase in Settings to receive workspace invite notifications.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    );
+                  }
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 360),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final item = items[index];
+                        return Material(
+                          color: item.isRead
+                              ? p.surface
+                              : p.tint(p.accent).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () async {
+                              if (!item.isRead) {
+                                await ref
+                                    .read(localDatabaseProvider)
+                                    .markNotificationRead(item.id);
+                                if (supabaseConfig != null &&
+                                    supabaseConfig.isAuthenticated) {
+                                  unawaited(
+                                    ref
+                                        .read(supabaseRemoteServiceProvider)
+                                        .markNotificationRead(
+                                          config: supabaseConfig,
+                                          notificationId: item.id,
+                                        ),
+                                  );
+                                }
+                                ref.invalidate(notificationsProvider);
+                              }
+                              ref
+                                  .read(activeWorkspaceIdProvider.notifier)
+                                  .select(item.workspaceId);
+                              if (dialogContext.mounted) {
+                                Navigator.of(dialogContext).pop();
+                              }
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  FlatIconBadge(
+                                    icon: item.kind == 'workspace_invite'
+                                        ? Icons.group_add_outlined
+                                        : Icons.notifications_outlined,
+                                    compact: true,
+                                    color: p.accent,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                item.title,
+                                                style: Theme.of(
+                                                  context,
+                                                ).textTheme.labelLarge,
+                                              ),
+                                            ),
+                                            if (!item.isRead)
+                                              Container(
+                                                width: 8,
+                                                height: 8,
+                                                decoration: BoxDecoration(
+                                                  color: p.accent,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          item.message,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Tap to open workspace · ${MaterialLocalizations.of(context).formatMediumDate(item.createdAt)}',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall
+                                              ?.copyWith(
+                                                color: p.textSecondary,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+            ),
+            actions: [
+              if (hasUnread)
+                TextButton(
+                  onPressed: () async {
+                    await ref
+                        .read(localDatabaseProvider)
+                        .markAllNotificationsRead(userId: currentUserId);
+                    if (supabaseConfig != null &&
+                        supabaseConfig.isAuthenticated) {
+                      unawaited(
+                        ref
+                            .read(supabaseRemoteServiceProvider)
+                            .markAllNotificationsRead(config: supabaseConfig),
+                      );
+                    }
+                    ref.invalidate(notificationsProvider);
+                  },
+                  child: const Text('Mark all read'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _createWorkspace() async {
     final supabaseConfig = await ref.read(supabaseConfigProvider.future);
     final supabaseConfigured = supabaseConfig.isConfigured;
+    final supabaseAuthenticated = supabaseConfig.isAuthenticated;
     if (!mounted) return;
     final controller = TextEditingController();
     final formKey = GlobalKey<FormState>();
@@ -302,7 +558,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                     selected: {workspaceKind},
                     onSelectionChanged: (selection) {
                       final next = selection.first;
-                      if (next == 'shared' && !supabaseConfigured) return;
+                      if (next == 'shared' && !supabaseAuthenticated) return;
                       setState(() => workspaceKind = next);
                     },
                     segments: [
@@ -313,20 +569,22 @@ class _AppShellState extends ConsumerState<AppShell> {
                       ),
                       ButtonSegment(
                         value: 'shared',
-                        enabled: supabaseConfigured,
+                        enabled: supabaseAuthenticated,
                         icon: const Icon(Icons.cloud_outlined, size: 17),
                         label: const Text('Online'),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  if (!supabaseConfigured)
+                  if (!supabaseAuthenticated)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Expanded(
                           child: Text(
-                            'Set up your Supabase URL and key in Settings to create online workspaces.',
+                            !supabaseConfigured
+                                ? 'Set up your Supabase URL and key in Settings to create online workspaces.'
+                                : 'Sign in to your Supabase account in Settings to create online workspaces.',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
@@ -342,7 +600,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   else
                     Text(
                       workspaceKind == 'shared'
-                          ? 'Online workspaces let you add members by UUID.'
+                          ? 'Online workspaces let you add members by Supabase UUID.'
                           : 'Local workspaces stay private to this device.',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -358,7 +616,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             FilledButton(
               onPressed: () async {
                 if (!formKey.currentState!.validate()) return;
-                final kind = supabaseConfigured ? workspaceKind : 'local';
+                final kind = supabaseAuthenticated ? workspaceKind : 'local';
                 final ws = await ref
                     .read(localDatabaseProvider)
                     .createWorkspace(
@@ -367,7 +625,27 @@ class _AppShellState extends ConsumerState<AppShell> {
                       ownerUserId: kind == 'shared'
                           ? supabaseConfig.userUuid
                           : null,
+                      ownerDisplayName: kind == 'shared'
+                          ? supabaseConfig.session?.displayName
+                          : null,
                     );
+                if (kind == 'shared' && supabaseAuthenticated) {
+                  try {
+                    await ref
+                        .read(supabaseRemoteServiceProvider)
+                        .ensureWorkspaceOnRemote(supabaseConfig, ws);
+                  } catch (error) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(this.context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Created locally, but Supabase sync failed: $error',
+                          ),
+                        ),
+                      );
+                    }
+                  }
+                }
                 if (context.mounted) Navigator.of(context).pop(ws);
               },
               child: const Text('Create'),
@@ -430,6 +708,20 @@ class _AppShellState extends ConsumerState<AppShell> {
               await ref
                   .read(localDatabaseProvider)
                   .renameWorkspace(workspace.id, controller.text);
+              if (workspace.isOnline) {
+                final config = await ref.read(supabaseConfigProvider.future);
+                if (config.isAuthenticated) {
+                  unawaited(
+                    ref
+                        .read(supabaseRemoteServiceProvider)
+                        .renameRemoteWorkspace(
+                          config: config,
+                          workspaceId: workspace.id,
+                          name: controller.text,
+                        ),
+                  );
+                }
+              }
               if (context.mounted) Navigator.of(context).pop(true);
             },
             child: const Text('Save'),
@@ -477,14 +769,18 @@ class _Sidebar extends StatelessWidget {
     required this.location,
     required this.workspaceName,
     required this.workspaceKind,
+    required this.unreadNotifications,
     required this.onWorkspacePressed,
+    required this.onNotificationsPressed,
     required this.onSettingsPressed,
   });
 
   final String location;
   final String workspaceName;
   final String workspaceKind;
+  final int unreadNotifications;
   final VoidCallback onWorkspacePressed;
+  final VoidCallback onNotificationsPressed;
   final VoidCallback onSettingsPressed;
 
   @override
@@ -563,6 +859,13 @@ class _Sidebar extends StatelessWidget {
             Divider(color: p.border),
             const SizedBox(height: 8),
             _NavItem(
+              label: 'Notifications',
+              icon: Icons.notifications_outlined,
+              selected: false,
+              badgeCount: unreadNotifications,
+              onTap: onNotificationsPressed,
+            ),
+            _NavItem(
               label: 'Settings',
               icon: Icons.settings_outlined,
               selected: false,
@@ -581,12 +884,14 @@ class _NavItem extends StatelessWidget {
     required this.icon,
     required this.selected,
     required this.onTap,
+    this.badgeCount = 0,
   });
 
   final String label;
   final IconData icon;
   final bool selected;
   final VoidCallback onTap;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
@@ -620,6 +925,25 @@ class _NavItem extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (badgeCount > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.accent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$badgeCount',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: p.accentForeground,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
