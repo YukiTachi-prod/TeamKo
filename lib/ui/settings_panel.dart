@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/local_database.dart';
+import '../data/supabase_config.dart';
 import 'flat_components.dart';
 import 'theme.dart';
 
@@ -17,10 +18,6 @@ class SettingsPanel extends ConsumerStatefulWidget {
 }
 
 class _SettingsPanelState extends ConsumerState<SettingsPanel> {
-  static const _urlKey = 'supabase_project_url';
-  static const _publicKey = 'supabase_public_key';
-  static const _lastConnectionKey = 'supabase_last_connection_check';
-
   final _urlController = TextEditingController();
   final _publicKeyController = TextEditingController();
   bool _loading = true;
@@ -47,9 +44,10 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     final preferences = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      _urlController.text = preferences.getString(_urlKey) ?? '';
-      _publicKeyController.text = preferences.getString(_publicKey) ?? '';
-      final lastCheck = preferences.getString(_lastConnectionKey);
+      _urlController.text = preferences.getString(kSupabaseUrlKey) ?? '';
+      _publicKeyController.text =
+          preferences.getString(kSupabasePublicKey) ?? '';
+      final lastCheck = preferences.getString(kSupabaseLastConnectionKey);
       _lastSuccessfulCheck = lastCheck == null
           ? null
           : DateTime.tryParse(lastCheck);
@@ -347,8 +345,9 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
 
     setState(() => _saving = true);
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(_urlKey, url);
-    await preferences.setString(_publicKey, publicKey);
+    await preferences.setString(kSupabaseUrlKey, url);
+    await preferences.setString(kSupabasePublicKey, publicKey);
+    ref.invalidate(supabaseConfigProvider);
     if (mounted) {
       setState(() {
         _saving = false;
@@ -387,9 +386,10 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
         final now = DateTime.now();
         final preferences = await SharedPreferences.getInstance();
         await preferences.setString(
-          _lastConnectionKey,
+          kSupabaseLastConnectionKey,
           now.toUtc().toIso8601String(),
         );
+        ref.invalidate(supabaseConfigProvider);
         if (mounted) {
           setState(() {
             _lastSuccessfulCheck = now;
@@ -458,9 +458,10 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
   Future<void> _disconnect() async {
     setState(() => _saving = true);
     final preferences = await SharedPreferences.getInstance();
-    await preferences.remove(_urlKey);
-    await preferences.remove(_publicKey);
-    await preferences.remove(_lastConnectionKey);
+    await preferences.remove(kSupabaseUrlKey);
+    await preferences.remove(kSupabasePublicKey);
+    await preferences.remove(kSupabaseLastConnectionKey);
+    ref.invalidate(supabaseConfigProvider);
     if (mounted) {
       setState(() {
         _urlController.clear();
@@ -501,9 +502,10 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     setState(() => _saving = true);
     await ref.read(localDatabaseProvider).clearLocalData();
     final preferences = await SharedPreferences.getInstance();
-    await preferences.remove(_urlKey);
-    await preferences.remove(_publicKey);
-    await preferences.remove(_lastConnectionKey);
+    await preferences.remove(kSupabaseUrlKey);
+    await preferences.remove(kSupabasePublicKey);
+    await preferences.remove(kSupabaseLastConnectionKey);
+    ref.invalidate(supabaseConfigProvider);
     ref.read(activeWorkspaceIdProvider.notifier).select(null);
     invalidateWorkspaceData(ref);
     if (mounted) {

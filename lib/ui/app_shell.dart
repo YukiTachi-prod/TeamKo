@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/local_database.dart';
+import '../data/supabase_config.dart';
 import 'flat_components.dart';
 import 'settings_panel.dart';
 import 'theme.dart';
@@ -259,9 +260,13 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   Future<void> _createWorkspace() async {
+    final supabaseConfigured =
+        (await ref.read(supabaseConfigProvider.future)).isConfigured;
+    if (!mounted) return;
     final controller = TextEditingController();
     final formKey = GlobalKey<FormState>();
     var workspaceKind = 'local';
+    var openSettingsAfter = false;
     final created = await showDialog<WorkspaceRecord?>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -295,28 +300,52 @@ class _AppShellState extends ConsumerState<AppShell> {
                   SegmentedButton<String>(
                     showSelectedIcon: false,
                     selected: {workspaceKind},
-                    onSelectionChanged: (selection) =>
-                        setState(() => workspaceKind = selection.first),
-                    segments: const [
-                      ButtonSegment(
+                    onSelectionChanged: (selection) {
+                      final next = selection.first;
+                      if (next == 'shared' && !supabaseConfigured) return;
+                      setState(() => workspaceKind = next);
+                    },
+                    segments: [
+                      const ButtonSegment(
                         value: 'local',
                         icon: Icon(Icons.laptop_outlined, size: 17),
                         label: Text('Local'),
                       ),
                       ButtonSegment(
                         value: 'shared',
-                        icon: Icon(Icons.cloud_outlined, size: 17),
-                        label: Text('Online'),
+                        enabled: supabaseConfigured,
+                        icon: const Icon(Icons.cloud_outlined, size: 17),
+                        label: const Text('Online'),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    workspaceKind == 'shared'
-                        ? 'Online workspaces let you add members by UUID.'
-                        : 'Local workspaces stay private to this device.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  if (!supabaseConfigured)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Set up your Supabase URL and key in Settings to create online workspaces.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            openSettingsAfter = true;
+                            Navigator.of(context).pop();
+                          },
+                          child: const Text('Settings'),
+                        ),
+                      ],
+                    )
+                  else
+                    Text(
+                      workspaceKind == 'shared'
+                          ? 'Online workspaces let you add members by UUID.'
+                          : 'Local workspaces stay private to this device.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                 ],
               ),
             ),
@@ -329,9 +358,10 @@ class _AppShellState extends ConsumerState<AppShell> {
             FilledButton(
               onPressed: () async {
                 if (!formKey.currentState!.validate()) return;
+                final kind = supabaseConfigured ? workspaceKind : 'local';
                 final ws = await ref
                     .read(localDatabaseProvider)
-                    .createWorkspace(controller.text, kind: workspaceKind);
+                    .createWorkspace(controller.text, kind: kind);
                 if (context.mounted) Navigator.of(context).pop(ws);
               },
               child: const Text('Create'),
@@ -341,6 +371,10 @@ class _AppShellState extends ConsumerState<AppShell> {
       ),
     );
     controller.dispose();
+    if (openSettingsAfter && mounted) {
+      _openSettings();
+      return;
+    }
     if (created != null) {
       ref.invalidate(workspacesProvider);
       ref.read(activeWorkspaceIdProvider.notifier).select(created.id);

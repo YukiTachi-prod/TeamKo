@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/local_database.dart';
+import '../data/supabase_config.dart';
 import 'flat_components.dart';
 import 'theme.dart';
 
@@ -14,7 +15,10 @@ class MembersPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final workspaceAsync = ref.watch(currentWorkspaceProvider);
     final membersAsync = ref.watch(membersProvider);
+    final supabaseConfigured =
+        ref.watch(supabaseConfigProvider).asData?.value.isConfigured ?? false;
     final isOnlineWorkspace = workspaceAsync.asData?.value.isOnline ?? false;
+    final canAddMembers = isOnlineWorkspace && supabaseConfigured;
     final p = context.palette;
 
     return Scaffold(
@@ -40,9 +44,11 @@ class MembersPage extends ConsumerWidget {
                             const SizedBox(height: 4),
                             Text(
                               workspaceAsync.when(
-                                data: (ws) => ws.isOnline
+                                data: (ws) => !ws.isOnline
+                                    ? 'Local workspace — only you have access. Adding members is only available in online workspaces.'
+                                    : supabaseConfigured
                                     ? 'Online workspace members in ${ws.name}. Add teammates using their UUID.'
-                                    : 'Local workspace — only you have access. Adding members is only available in online workspaces.',
+                                    : 'Set up your Supabase URL and key in Settings to add members to this online workspace.',
                                 loading: () => 'Workspace members.',
                                 error: (_, _) => 'Workspace members.',
                               ),
@@ -51,7 +57,7 @@ class MembersPage extends ConsumerWidget {
                           ],
                         ),
                       ),
-                      if (isOnlineWorkspace) ...[
+                      if (canAddMembers) ...[
                         const SizedBox(width: 12),
                         FilledButton.icon(
                           onPressed: () => _openAddMemberDialog(context, ref),
@@ -258,7 +264,9 @@ class MembersPage extends ConsumerWidget {
 
   Future<void> _openAddMemberDialog(BuildContext context, WidgetRef ref) async {
     final workspace = await ref.read(currentWorkspaceProvider.future);
-    if (!context.mounted || !workspace.isOnline) return;
+    final supabaseConfigured =
+        (await ref.read(supabaseConfigProvider.future)).isConfigured;
+    if (!context.mounted || !workspace.isOnline || !supabaseConfigured) return;
     final uuidController = TextEditingController();
     final nameController = TextEditingController();
     final formKey = GlobalKey<FormState>();
