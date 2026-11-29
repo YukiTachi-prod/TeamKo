@@ -5,9 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-const kSupabaseUrlKey = 'supabase_project_url';
-const kSupabasePublicKey = 'supabase_public_key';
-const kSupabaseLastConnectionKey = 'supabase_last_connection_check';
+/// Supabase connection configured via build-time environment variables
+/// (`--dart-define=SUPABASE_URL=... --dart-define=SUPABASE_PUBLIC_KEY=...` or
+/// `--dart-define-from-file=.env`), falling back to the project's default
+/// Supabase instance.
+const kSupabaseUrl = String.fromEnvironment(
+  'SUPABASE_URL',
+  defaultValue: 'https://brwzoytsfhwrqupkltzo.supabase.co',
+);
+const kSupabasePublicKey = String.fromEnvironment(
+  'SUPABASE_PUBLIC_KEY',
+  defaultValue: 'sb_publishable_P5Bw7cKrCi1p3L3U1kui7A_Jea-Tn6m',
+);
 
 const kSupabaseAuthUserIdKey = 'supabase_auth_user_id';
 const kSupabaseAuthEmailKey = 'supabase_auth_email';
@@ -15,6 +24,7 @@ const kSupabaseAuthDisplayNameKey = 'supabase_auth_display_name';
 const kSupabaseAuthAccessTokenKey = 'supabase_auth_access_token';
 const kSupabaseAuthRefreshTokenKey = 'supabase_auth_refresh_token';
 const kSupabaseAuthExpiresAtKey = 'supabase_auth_expires_at';
+const kOfflineModeKey = 'teamko_offline_mode';
 const _kLegacyLocalUuidKey = 'supabase_user_uuid';
 
 class SupabaseAuthException implements Exception {
@@ -62,22 +72,25 @@ class SupabaseAuthResult {
 
 class SupabaseConfig {
   const SupabaseConfig({
-    this.projectUrl = '',
-    this.publicKey = '',
-    this.lastConnectionCheck,
+    this.projectUrl = kSupabaseUrl,
+    this.publicKey = kSupabasePublicKey,
     this.session,
+    this.isOfflineMode = false,
   });
 
   final String projectUrl;
   final String publicKey;
-  final DateTime? lastConnectionCheck;
   final SupabaseAuthSession? session;
+  final bool isOfflineMode;
 
   bool get isConfigured =>
       projectUrl.trim().isNotEmpty && publicKey.trim().isNotEmpty;
 
   bool get isAuthenticated =>
       isConfigured && session != null && session!.userId.isNotEmpty;
+
+  /// Whether the user can enter the main app (either signed in or mobile offline mode).
+  bool get canEnterApp => isAuthenticated || isOfflineMode;
 
   /// The user's real Supabase `auth.users.id` UUID, or `null` when offline /
   /// signed out.
@@ -90,8 +103,8 @@ class SupabaseAuthService {
   final http.Client? client;
 
   Future<SupabaseAuthResult> signUp({
-    required String projectUrl,
-    required String publicKey,
+    String projectUrl = kSupabaseUrl,
+    String publicKey = kSupabasePublicKey,
     required String email,
     required String password,
     String? displayName,
@@ -127,6 +140,7 @@ class SupabaseAuthService {
       );
       if (session != null) {
         final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(kOfflineModeKey, false);
         await saveSession(prefs, session);
         return SupabaseAuthResult(session: session);
       }
@@ -150,8 +164,8 @@ class SupabaseAuthService {
   }
 
   Future<SupabaseAuthSession> signIn({
-    required String projectUrl,
-    required String publicKey,
+    String projectUrl = kSupabaseUrl,
+    String publicKey = kSupabasePublicKey,
     required String email,
     required String password,
   }) async {
@@ -184,6 +198,7 @@ class SupabaseAuthService {
       }
 
       final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(kOfflineModeKey, false);
       await saveSession(prefs, session);
       return session;
     } on SupabaseAuthException {
@@ -205,8 +220,8 @@ class SupabaseAuthService {
   }
 
   Future<SupabaseAuthSession?> refreshSession({
-    required String projectUrl,
-    required String publicKey,
+    String projectUrl = kSupabaseUrl,
+    String publicKey = kSupabasePublicKey,
     required String refreshToken,
   }) async {
     final client = this.client ?? http.Client();
@@ -240,8 +255,8 @@ class SupabaseAuthService {
   }
 
   Future<void> signOut({
-    required String projectUrl,
-    required String publicKey,
+    String projectUrl = kSupabaseUrl,
+    String publicKey = kSupabasePublicKey,
     String? accessToken,
   }) async {
     final client = this.client ?? http.Client();
@@ -266,8 +281,20 @@ class SupabaseAuthService {
     } finally {
       if (shouldClose) client.close();
       final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(kOfflineModeKey, false);
       await clearSession(prefs);
     }
+  }
+
+  Future<void> enterOfflineMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    await clearSession(prefs);
+    await prefs.setBool(kOfflineModeKey, true);
+  }
+
+  Future<void> exitOfflineMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(kOfflineModeKey, false);
   }
 
   static Future<void> saveSession(
@@ -426,11 +453,13 @@ final supabaseConfigProvider = FutureProvider<SupabaseConfig>((ref) async {
   if (prefs.containsKey(_kLegacyLocalUuidKey)) {
     await prefs.remove(_kLegacyLocalUuidKey);
   }
-  final url = prefs.getString(kSupabaseUrlKey) ?? '';
-  final key = prefs.getString(kSupabasePublicKey) ?? '';
-  final lastCheckRaw = prefs.getString(kSupabaseLastConnectionKey);
-  final configured = url.trim().isNotEmpty && key.trim().isNotEmpty;
-  var session = configured ? SupabaseAuthService.loadSession(prefs) : null;
+  final url = kSupabaseUrl.trim();
+  final key = kSupabasePublicKey.trim();
+  final configured = url.isNotEmpty && key.isNotEmpty;
+  final isOfflineMode = prefs.getBool(kOfflineModeKey) ?? false;
+  var session = configured && !isOfflineMode
+      ? SupabaseAuthService.loadSession(prefs)
+      : null;
 
   if (configured &&
       session != null &&
@@ -451,9 +480,7 @@ final supabaseConfigProvider = FutureProvider<SupabaseConfig>((ref) async {
   return SupabaseConfig(
     projectUrl: url,
     publicKey: key,
-    lastConnectionCheck: lastCheckRaw == null
-        ? null
-        : DateTime.tryParse(lastCheckRaw),
     session: session,
+    isOfflineMode: isOfflineMode,
   );
 });
