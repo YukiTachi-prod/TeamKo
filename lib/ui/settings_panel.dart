@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/local_database.dart';
@@ -166,8 +167,10 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                                           ? Icon(
                                               Icons.check_rounded,
                                               size: 16,
-                                              color: TaskspaceTheme
-                                                  .contrastForeground(swatch),
+                                              color:
+                                                  TaskspaceTheme.contrastForeground(
+                                                    swatch,
+                                                  ),
                                             )
                                           : null,
                                     ),
@@ -369,22 +372,27 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
       _checkingConnection = true;
       _connectionMessage = null;
     });
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
+    final client = http.Client();
     try {
       final projectUri = Uri.parse(url);
-      final request = await client
-          .getUrl(projectUri.resolve('/auth/v1/health'))
+      final headers = <String, String>{
+        'apikey': publicKey,
+        'Accept': 'application/json',
+      };
+      var response = await client
+          .get(projectUri.resolve('/auth/v1/settings'), headers: headers)
           .timeout(const Duration(seconds: 10));
-      request.headers.set('apikey', publicKey);
-      final response = await request.close().timeout(
-        const Duration(seconds: 10),
-      );
-      await response.drain<void>();
+      if (response.statusCode == 404) {
+        response = await client
+            .get(projectUri.resolve('/auth/v1/health'), headers: headers)
+            .timeout(const Duration(seconds: 10));
+      }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final now = DateTime.now();
         final preferences = await SharedPreferences.getInstance();
+        await preferences.setString(kSupabaseUrlKey, url);
+        await preferences.setString(kSupabasePublicKey, publicKey);
         await preferences.setString(
           kSupabaseLastConnectionKey,
           now.toUtc().toIso8601String(),
@@ -393,38 +401,66 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
         if (mounted) {
           setState(() {
             _lastSuccessfulCheck = now;
-            _connectionMessage = 'Connection check passed.';
+            _connectionMessage =
+                'Connection check passed and configuration saved.';
           });
         }
       } else if (mounted) {
+        final detail = _extractErrorDetail(response.body);
+        final hint = (response.statusCode == 401 || response.statusCode == 403)
+            ? 'Check that your public/anon key matches this project.'
+            : null;
+        final suffix = detail ?? hint;
         setState(
-          () => _connectionMessage =
-              'Connection check returned HTTP ${response.statusCode}.',
+          () => _connectionMessage = suffix == null
+              ? 'Connection check returned HTTP ${response.statusCode}.'
+              : 'HTTP ${response.statusCode}: $suffix',
         );
       }
-    } on SocketException {
-      if (mounted) {
-        setState(
-          () => _connectionMessage = 'Could not reach this Supabase project.',
-        );
-      }
-    } on HttpException {
-      if (mounted) {
-        setState(
-          () => _connectionMessage = 'The project returned a network error.',
-        );
-      }
-    } catch (_) {
+    } on TimeoutException {
       if (mounted) {
         setState(
           () => _connectionMessage =
-              'Connection check failed. Check the URL and try again.',
+              'Connection timed out. Check your internet connection and project URL.',
+        );
+      }
+    } on http.ClientException catch (error) {
+      if (mounted) {
+        final detail = error.message.trim();
+        setState(
+          () => _connectionMessage = detail.isEmpty
+              ? 'Could not reach this Supabase project.'
+              : 'Could not reach this Supabase project ($detail).',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _connectionMessage =
+              'Connection check failed: $error',
         );
       }
     } finally {
-      client.close(force: true);
+      client.close();
       if (mounted) setState(() => _checkingConnection = false);
     }
+  }
+
+  String? _extractErrorDetail(String body) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) {
+        for (final key in ['msg', 'message', 'error_description', 'error']) {
+          final value = decoded[key];
+          if (value is String && value.trim().isNotEmpty) {
+            return value.trim();
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   String? _configurationError(String url, String publicKey) {

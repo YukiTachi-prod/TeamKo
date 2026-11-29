@@ -25,6 +25,12 @@ Supabase authentication (Phase 4) and cloud/realtime synchronization (Phase 5) a
 3. On Linux, install SQLite development libraries for the FFI backend.
 4. Run `flutter run -d <device>`.
 
+To run TeamKo in a browser, run `flutter run -d chrome` or build it with
+`flutter build web`. Web task data is stored locally in the browser using
+IndexedDB; browser data is separate from the data stored by desktop and mobile
+installations. The web build uses SQLite's WebAssembly worker, initialized by
+`dart run sqflite_common_ffi_web:setup`.
+
 To run automated tests:
 - `flutter test`
 - `cargo test`

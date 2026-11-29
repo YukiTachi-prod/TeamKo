@@ -1,14 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart' as sqflite;
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
+import 'database_runtime.dart' as database_runtime;
 import 'models.dart';
 
 export 'models.dart';
@@ -92,7 +90,9 @@ final taskListProvider = FutureProvider.family<List<TaskRecord>, bool>((
   ref,
   assignedToMe,
 ) {
-  return ref.watch(taskQueryProvider(TaskQuery(assignedToMe: assignedToMe)).future);
+  return ref.watch(
+    taskQueryProvider(TaskQuery(assignedToMe: assignedToMe)).future,
+  );
 });
 
 final tagsProvider = FutureProvider<List<TagRecord>>((ref) async {
@@ -154,13 +154,19 @@ class LocalDatabase {
   static const _schemaVersion = 2;
 
   static Future<LocalDatabase> open() async {
-    if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) {
-      sqfliteFfiInit();
-      sqflite.databaseFactory = databaseFactoryFfi;
+    if (kIsWeb) {
+      database_runtime.prepareDatabaseRuntime();
+    } else if (defaultTargetPlatform == TargetPlatform.linux ||
+        defaultTargetPlatform == TargetPlatform.windows) {
+      database_runtime.prepareDatabaseRuntime();
     }
 
-    final supportDirectory = await getApplicationSupportDirectory();
-    final databasePath = p.join(supportDirectory.path, 'taskspace.sqlite');
+    final databasePath = kIsWeb
+        ? 'teamko.sqlite'
+        : p.join(
+            (await getApplicationSupportDirectory()).path,
+            'taskspace.sqlite',
+          );
     final database = await sqflite.openDatabase(
       databasePath,
       version: _schemaVersion,
@@ -173,10 +179,9 @@ class LocalDatabase {
 
   @visibleForTesting
   static Future<LocalDatabase> openInMemory() async {
-    sqfliteFfiInit();
-    final database = await databaseFactoryFfi.openDatabase(
-      sqflite.inMemoryDatabasePath,
-      options: sqflite.OpenDatabaseOptions(
+    database_runtime.prepareDatabaseRuntime();
+    final database = await database_runtime.openInMemoryDatabase(
+      sqflite.OpenDatabaseOptions(
         version: _schemaVersion,
         onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: _createSchema,
@@ -1036,8 +1041,7 @@ class LocalDatabase {
       args.insert(0, primaryUser);
     }
 
-    final rows = await _database.rawQuery(
-      '''
+    final rows = await _database.rawQuery('''
       SELECT t.*, p.name AS project_name
       FROM tasks t
       $joinAssignee
@@ -1050,9 +1054,7 @@ class LocalDatabase {
         WHEN 'backlog' THEN 3
         ELSE 4
       END, t.due_at IS NULL, t.due_at, t.updated_at DESC
-      ''',
-      args,
-    );
+      ''', args);
     return _hydrateTasks(rows);
   }
 
@@ -1078,16 +1080,13 @@ class LocalDatabase {
     final taskIds = rows.map((r) => r['id']! as String).toList(growable: false);
     final placeholders = List.filled(taskIds.length, '?').join(', ');
 
-    final assigneeRows = await _database.rawQuery(
-      '''
+    final assigneeRows = await _database.rawQuery('''
       SELECT ta.task_id, ta.user_id, u.display_name
       FROM task_assignees ta
       INNER JOIN users u ON u.id = ta.user_id
       WHERE ta.task_id IN ($placeholders)
       ORDER BY ta.assigned_at ASC
-      ''',
-      taskIds,
-    );
+      ''', taskIds);
 
     final idsByTask = <String, List<String>>{};
     final namesByTask = <String, List<String>>{};
@@ -1099,16 +1098,13 @@ class LocalDatabase {
           .add(row['display_name']! as String);
     }
 
-    final tagRows = await _database.rawQuery(
-      '''
+    final tagRows = await _database.rawQuery('''
       SELECT tta.task_id, tt.id, tt.workspace_id, tt.name, tt.color
       FROM task_tag_assignments tta
       INNER JOIN task_tags tt ON tt.id = tta.tag_id
       WHERE tta.task_id IN ($placeholders)
       ORDER BY tt.name ASC
-      ''',
-      taskIds,
-    );
+      ''', taskIds);
 
     final tagsByTask = <String, List<TagRecord>>{};
     for (final row in tagRows) {
@@ -1116,8 +1112,7 @@ class LocalDatabase {
       tagsByTask.putIfAbsent(taskId, () => []).add(TagRecord.fromMap(row));
     }
 
-    final subtaskRows = await _database.rawQuery(
-      '''
+    final subtaskRows = await _database.rawQuery('''
       SELECT
         parent_task_id,
         COUNT(*) AS total,
@@ -1125,9 +1120,7 @@ class LocalDatabase {
       FROM tasks
       WHERE parent_task_id IN ($placeholders) AND deleted_at IS NULL
       GROUP BY parent_task_id
-      ''',
-      taskIds,
-    );
+      ''', taskIds);
 
     final subtaskTotalByTask = <String, int>{};
     final subtaskCompletedByTask = <String, int>{};
@@ -1137,15 +1130,12 @@ class LocalDatabase {
       subtaskCompletedByTask[parentId] = (row['completed'] as int?) ?? 0;
     }
 
-    final commentRows = await _database.rawQuery(
-      '''
+    final commentRows = await _database.rawQuery('''
       SELECT task_id, COUNT(*) AS total
       FROM task_comments
       WHERE task_id IN ($placeholders) AND deleted_at IS NULL
       GROUP BY task_id
-      ''',
-      taskIds,
-    );
+      ''', taskIds);
 
     final commentsByTask = <String, int>{};
     for (final row in commentRows) {
