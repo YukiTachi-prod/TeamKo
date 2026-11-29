@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,6 +27,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
   bool _checkingConnection = false;
   bool _showPublicKey = false;
   String? _connectionMessage;
+  String? _userUuid;
   DateTime? _lastSuccessfulCheck;
 
   @override
@@ -43,11 +45,17 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
 
   Future<void> _loadSavedSettings() async {
     final preferences = await SharedPreferences.getInstance();
+    final url = preferences.getString(kSupabaseUrlKey) ?? '';
+    final key = preferences.getString(kSupabasePublicKey) ?? '';
+    final configured = url.trim().isNotEmpty && key.trim().isNotEmpty;
+    final userUuid = configured
+        ? await ensureSupabaseUserUuid(preferences)
+        : null;
     if (!mounted) return;
     setState(() {
-      _urlController.text = preferences.getString(kSupabaseUrlKey) ?? '';
-      _publicKeyController.text =
-          preferences.getString(kSupabasePublicKey) ?? '';
+      _urlController.text = url;
+      _publicKeyController.text = key;
+      _userUuid = userUuid;
       final lastCheck = preferences.getString(kSupabaseLastConnectionKey);
       _lastSuccessfulCheck = lastCheck == null
           ? null
@@ -281,6 +289,64 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
+                        if (_userUuid != null) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            'Your member UUID',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Share this UUID so teammates can add you to an online workspace.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                            decoration: BoxDecoration(
+                              color: p.subtleSurface,
+                              borderRadius: BorderRadius.circular(
+                                TaskspaceTheme.controlRadius,
+                              ),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: SelectableText(
+                                    _userUuid!,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          fontFamily: 'monospace',
+                                          color: p.textPrimary,
+                                        ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Copy UUID',
+                                  onPressed: () {
+                                    Clipboard.setData(
+                                      ClipboardData(text: _userUuid!),
+                                    );
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Copied your UUID'),
+                                        duration: Duration(seconds: 2),
+                                      ),
+                                    );
+                                  },
+                                  icon: Icon(
+                                    Icons.copy_rounded,
+                                    size: 18,
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 6),
                         Align(
                           alignment: Alignment.centerLeft,
@@ -350,9 +416,11 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     final preferences = await SharedPreferences.getInstance();
     await preferences.setString(kSupabaseUrlKey, url);
     await preferences.setString(kSupabasePublicKey, publicKey);
+    final userUuid = await ensureSupabaseUserUuid(preferences);
     ref.invalidate(supabaseConfigProvider);
     if (mounted) {
       setState(() {
+        _userUuid = userUuid;
         _saving = false;
         _connectionMessage = 'Configuration saved on this device.';
       });
@@ -393,6 +461,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
         final preferences = await SharedPreferences.getInstance();
         await preferences.setString(kSupabaseUrlKey, url);
         await preferences.setString(kSupabasePublicKey, publicKey);
+        final userUuid = await ensureSupabaseUserUuid(preferences);
         await preferences.setString(
           kSupabaseLastConnectionKey,
           now.toUtc().toIso8601String(),
@@ -400,6 +469,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
         ref.invalidate(supabaseConfigProvider);
         if (mounted) {
           setState(() {
+            _userUuid = userUuid;
             _lastSuccessfulCheck = now;
             _connectionMessage =
                 'Connection check passed and configuration saved.';
@@ -497,11 +567,13 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     await preferences.remove(kSupabaseUrlKey);
     await preferences.remove(kSupabasePublicKey);
     await preferences.remove(kSupabaseLastConnectionKey);
+    await preferences.remove(kSupabaseUserUuidKey);
     ref.invalidate(supabaseConfigProvider);
     if (mounted) {
       setState(() {
         _urlController.clear();
         _publicKeyController.clear();
+        _userUuid = null;
         _lastSuccessfulCheck = null;
         _connectionMessage = 'Connection configuration cleared.';
         _saving = false;
@@ -541,6 +613,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     await preferences.remove(kSupabaseUrlKey);
     await preferences.remove(kSupabasePublicKey);
     await preferences.remove(kSupabaseLastConnectionKey);
+    await preferences.remove(kSupabaseUserUuidKey);
     ref.invalidate(supabaseConfigProvider);
     ref.read(activeWorkspaceIdProvider.notifier).select(null);
     invalidateWorkspaceData(ref);
@@ -548,6 +621,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
       setState(() {
         _urlController.clear();
         _publicKeyController.clear();
+        _userUuid = null;
         _lastSuccessfulCheck = null;
         _connectionMessage = null;
         _saving = false;

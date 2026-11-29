@@ -475,6 +475,7 @@ class LocalDatabase {
   Future<WorkspaceRecord> createWorkspace(
     String name, {
     String kind = 'local',
+    String? ownerUserId,
   }) async {
     final normalized = name.trim();
     if (normalized.isEmpty) {
@@ -489,15 +490,40 @@ class LocalDatabase {
 
     final now = DateTime.now().toUtc().toIso8601String();
     final workspaceId = _uuid.v4();
-    final existingUsers = await _database.query(
-      'users',
-      columns: ['id'],
-      orderBy: 'created_at ASC',
-      limit: 1,
-    );
-    final ownerId = existingUsers.first['id']! as String;
+    final requestedOwner = ownerUserId?.trim().toLowerCase();
+    final useRequestedOwner =
+        requestedOwner != null &&
+        Uuid.isValidUUID(fromString: requestedOwner);
+    late final String ownerId;
+    if (useRequestedOwner) {
+      ownerId = requestedOwner;
+    } else {
+      final existingUsers = await _database.query(
+        'users',
+        columns: ['id'],
+        orderBy: 'created_at ASC',
+        limit: 1,
+      );
+      ownerId = existingUsers.first['id']! as String;
+    }
 
     await _database.transaction((txn) async {
+      if (useRequestedOwner) {
+        final existing = await txn.query(
+          'users',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [ownerId],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('users', {
+            'id': ownerId,
+            'display_name': 'You',
+            'created_at': now,
+          });
+        }
+      }
       await txn.insert('workspaces', {
         'id': workspaceId,
         'name': normalized,

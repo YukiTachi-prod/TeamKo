@@ -260,8 +260,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   Future<void> _createWorkspace() async {
-    final supabaseConfigured =
-        (await ref.read(supabaseConfigProvider.future)).isConfigured;
+    final supabaseConfig = await ref.read(supabaseConfigProvider.future);
+    final supabaseConfigured = supabaseConfig.isConfigured;
     if (!mounted) return;
     final controller = TextEditingController();
     final formKey = GlobalKey<FormState>();
@@ -361,7 +361,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                 final kind = supabaseConfigured ? workspaceKind : 'local';
                 final ws = await ref
                     .read(localDatabaseProvider)
-                    .createWorkspace(controller.text, kind: kind);
+                    .createWorkspace(
+                      controller.text,
+                      kind: kind,
+                      ownerUserId: kind == 'shared'
+                          ? supabaseConfig.userUuid
+                          : null,
+                    );
                 if (context.mounted) Navigator.of(context).pop(ws);
               },
               child: const Text('Create'),
