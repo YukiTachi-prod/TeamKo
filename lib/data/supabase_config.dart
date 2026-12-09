@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -80,12 +81,14 @@ class SupabaseConfig {
     this.publicKey = kSupabasePublicKey,
     this.session,
     this.isOfflineMode = false,
+    this.isAnonymousDebug = false,
   });
 
   final String projectUrl;
   final String publicKey;
   final SupabaseAuthSession? session;
   final bool isOfflineMode;
+  final bool isAnonymousDebug;
 
   bool get isConfigured =>
       projectUrl.trim().isNotEmpty && publicKey.trim().isNotEmpty;
@@ -93,11 +96,12 @@ class SupabaseConfig {
   bool get isAuthenticated =>
       isConfigured && session != null && session!.userId.isNotEmpty;
 
-  /// Whether the user can enter the main app (either signed in or mobile offline mode).
-  bool get canEnterApp => isAuthenticated || isOfflineMode;
+  /// Whether the user can enter the main app (signed in, mobile offline mode,
+  /// or anonymous debug mode).
+  bool get canEnterApp => isAuthenticated || isOfflineMode || isAnonymousDebug;
 
-  /// The user's real Supabase `auth.users.id` UUID, or `null` when offline /
-  /// signed out.
+  /// The user's real Supabase `auth.users.id` UUID, or `null` when offline,
+  /// anonymous, or signed out.
   String? get userUuid => isAuthenticated ? session!.userId : null;
 }
 
@@ -460,14 +464,24 @@ final supabaseAuthServiceProvider = Provider<SupabaseAuthService>(
   (ref) => SupabaseAuthService(),
 );
 
+/// Bypasses sign-in and runs the app anonymously in debug builds.
+final debugAnonymousAuthProvider = Provider<bool>((ref) => kDebugMode);
+
 final supabaseConfigProvider = FutureProvider<SupabaseConfig>((ref) async {
+  final url = kSupabaseUrl.trim();
+  final key = kSupabasePublicKey.trim();
+  if (ref.watch(debugAnonymousAuthProvider)) {
+    return SupabaseConfig(
+      projectUrl: url,
+      publicKey: key,
+      isAnonymousDebug: true,
+    );
+  }
   final prefs = await SharedPreferences.getInstance();
   // Clean up any legacy locally generated UUID.
   if (prefs.containsKey(_kLegacyLocalUuidKey)) {
     await prefs.remove(_kLegacyLocalUuidKey);
   }
-  final url = kSupabaseUrl.trim();
-  final key = kSupabasePublicKey.trim();
   final configured = url.isNotEmpty && key.isNotEmpty;
   final isOfflineMode = prefs.getBool(kOfflineModeKey) ?? false;
   var session = configured && !isOfflineMode

@@ -15,39 +15,48 @@ class DashboardPage extends ConsumerWidget {
     final summary = ref.watch(dashboardSummaryProvider);
     final role = ref.watch(currentWorkspaceRoleProvider).asData?.value ?? 'owner';
     final canToggle = canToggleTaskCompletion(role);
+
     return Scaffold(
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: TaskspaceTheme.maxContainerWidth,
-            ),
-            child: CustomScrollView(
-              slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
-                  sliver: SliverList.list(
-                    children: [
-                      summary.when(
-                        loading: () => const LinearProgressIndicator(),
-                        error: (error, stack) => _LoadError(
-                          onRetry: () =>
-                              ref.invalidate(dashboardSummaryProvider),
-                        ),
-                        data: (data) => _DashboardContent(
-                          summary: data,
-                          canToggleTask: canToggle,
-                          onToggleTask: (task) => _toggleTask(ref, task),
-                          onOpenTask: (task) => _openTask(context, ref, task),
-                          onQuickNewTask: () => _openTask(context, ref),
-                        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < 640;
+            final padding = compact
+                ? const EdgeInsets.fromLTRB(20, 20, 20, 36)
+                : const EdgeInsets.fromLTRB(32, 36, 32, 48);
+
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 840),
+                child: CustomScrollView(
+                  slivers: [
+                    SliverPadding(
+                      padding: padding,
+                      sliver: SliverList.list(
+                        children: [
+                          summary.when(
+                            loading: () => const LinearProgressIndicator(),
+                            error: (error, stack) => _LoadError(
+                              onRetry: () =>
+                                  ref.invalidate(dashboardSummaryProvider),
+                            ),
+                            data: (data) => _DashboardContent(
+                              summary: data,
+                              canToggleTask: canToggle,
+                              onToggleTask: (task) => _toggleTask(ref, task),
+                              onOpenTask: (task) =>
+                                  _openTask(context, ref, task),
+                              onQuickNewTask: () => _openTask(context, ref),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -98,8 +107,9 @@ class _DashboardContent extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Editorial header
         Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
               child: Column(
@@ -114,6 +124,7 @@ class _DashboardContent extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(width: 16),
             FilledButton.icon(
               onPressed: onQuickNewTask,
               icon: const Icon(Icons.add_rounded, size: 17),
@@ -121,210 +132,171 @@ class _DashboardContent extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 20),
-        // Bento 1px hairline border grid per theme.md Section 4
-        FlatCard(
-          padding: EdgeInsets.zero,
+        const SizedBox(height: 24),
+        Divider(height: 1, color: p.border),
+        // Hero metric & inline completion progress (no container boxes)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const EyebrowText('ACTIVE TASKS'),
-                              const SizedBox(height: 8),
-                              Text(
-                                '${summary.activeTasks}',
-                                style: Theme.of(context).textTheme.displayLarge,
-                              ),
-                            ],
-                          ),
-                        ),
-                        FlatPill(
-                          label: '$completionPercent% complete',
-                          tone: completionPercent == 100
-                              ? p.successTone
-                              : p.neutralTone,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(2),
-                      child: LinearProgressIndicator(
-                        value: summary.completionRate,
-                        minHeight: 5,
-                        color: p.accent,
-                        backgroundColor: p.subtleSurface,
+              const EyebrowText('ACTIVE TASKS'),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 16,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.end,
+                children: [
+                  Text(
+                    '${summary.activeTasks}',
+                    style: Theme.of(context).textTheme.displayLarge,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      '$completionPercent% complete · ${summary.completedTasks} of ${summary.totalTasks} tasks done',
+                      style: TaskspaceTheme.monoStyle(
+                        context,
+                        fontSize: 12.5,
+                        color: p.textSecondary,
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    Text(
-                      '${summary.completedTasks} of ${summary.totalTasks} tasks completed in this workspace',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              Divider(height: 1, color: p.border),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final cells = [
-                    _MetricCell(
-                      label: 'COMPLETED',
-                      value: summary.completedTasks,
-                      icon: Icons.check_circle_outline_rounded,
-                      valueColor: p.textPrimary,
-                    ),
-                    _MetricCell(
-                      label: 'OVERDUE',
-                      value: summary.overdueTasks,
-                      icon: Icons.schedule_rounded,
-                      valueColor: summary.overdueTasks > 0
-                          ? p.negative
-                          : p.textPrimary,
-                    ),
-                    _MetricCell(
-                      label: 'ACTIVE PROJECTS',
-                      value: summary.activeProjects,
-                      icon: Icons.folder_outlined,
-                      valueColor: p.textPrimary,
-                    ),
-                  ];
-
-                  if (constraints.maxWidth >= 600) {
-                    return IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (var i = 0; i < cells.length; i++) ...[
-                            if (i > 0) VerticalDivider(width: 1, color: p.border),
-                            Expanded(child: cells[i]),
-                          ],
-                        ],
-                      ),
-                    );
-                  }
-                  return Column(
-                    children: [
-                      for (var i = 0; i < cells.length; i++) ...[
-                        if (i > 0) Divider(height: 1, color: p.border),
-                        cells[i],
-                      ],
-                    ],
-                  );
-                },
+              const SizedBox(height: 14),
+              LinearProgressIndicator(
+                value: summary.completionRate,
+                minHeight: 2,
+                color: p.accent,
+                backgroundColor: p.border,
               ),
             ],
           ),
         ),
-        const SizedBox(height: 20),
+        Divider(height: 1, color: p.border),
+        // Hairline-divided metrics strip
         LayoutBuilder(
           builder: (context, constraints) {
-            final sideBySide = constraints.maxWidth >= 780;
-            final upcoming = _TaskSectionCard(
-              eyebrow: 'SCHEDULE',
-              title: 'Upcoming deadlines',
-              emptyMessage: 'No upcoming deadlines right now.',
-              tasks: summary.upcomingTasks,
-              canToggleTask: canToggleTask,
-              onToggleTask: onToggleTask,
-              onOpenTask: onOpenTask,
-              showDueDate: true,
-            );
-            final recent = _TaskSectionCard(
-              eyebrow: 'ACTIVITY',
-              title: 'Recently updated',
-              emptyMessage: 'Tasks you create or edit will appear here.',
-              tasks: summary.recentlyUpdatedTasks,
-              canToggleTask: canToggleTask,
-              onToggleTask: onToggleTask,
-              onOpenTask: onOpenTask,
-              showDueDate: false,
-            );
+            final metrics = [
+              _MetricColumn(
+                label: 'COMPLETED',
+                value: '${summary.completedTasks}',
+                valueColor: p.textPrimary,
+              ),
+              _MetricColumn(
+                label: 'OVERDUE',
+                value: '${summary.overdueTasks}',
+                valueColor: summary.overdueTasks > 0
+                    ? p.negative
+                    : p.textPrimary,
+              ),
+              _MetricColumn(
+                label: 'ACTIVE PROJECTS',
+                value: '${summary.activeProjects}',
+                valueColor: p.textPrimary,
+              ),
+            ];
 
-            if (sideBySide) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: upcoming),
-                  const SizedBox(width: 16),
-                  Expanded(child: recent),
-                ],
+            if (constraints.maxWidth >= 480) {
+              return IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < metrics.length; i++) ...[
+                      if (i > 0) VerticalDivider(width: 1, color: p.border),
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            i == 0 ? 0 : 24,
+                            18,
+                            20,
+                            18,
+                          ),
+                          child: metrics[i],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               );
             }
+
             return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                upcoming,
-                const SizedBox(height: 16),
-                recent,
+                for (var i = 0; i < metrics.length; i++) ...[
+                  if (i > 0) Divider(height: 1, color: p.border),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: metrics[i],
+                  ),
+                ],
               ],
             );
           },
+        ),
+        Divider(height: 1, color: p.border),
+        const SizedBox(height: 36),
+        // Containerless left-focused task sections
+        _TaskEditorialSection(
+          eyebrow: 'SCHEDULE',
+          title: 'Upcoming deadlines',
+          emptyMessage: 'No upcoming deadlines right now.',
+          tasks: summary.upcomingTasks,
+          canToggleTask: canToggleTask,
+          onToggleTask: onToggleTask,
+          onOpenTask: onOpenTask,
+          showDueDate: true,
+        ),
+        const SizedBox(height: 36),
+        _TaskEditorialSection(
+          eyebrow: 'ACTIVITY',
+          title: 'Recently updated',
+          emptyMessage: 'Tasks you create or edit will appear here.',
+          tasks: summary.recentlyUpdatedTasks,
+          canToggleTask: canToggleTask,
+          onToggleTask: onToggleTask,
+          onOpenTask: onOpenTask,
+          showDueDate: false,
         ),
       ],
     );
   }
 }
 
-class _MetricCell extends StatelessWidget {
-  const _MetricCell({
+class _MetricColumn extends StatelessWidget {
+  const _MetricColumn({
     required this.label,
     required this.value,
-    required this.icon,
     required this.valueColor,
   });
 
   final String label;
-  final int value;
-  final IconData icon;
+  final String value;
   final Color valueColor;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-      child: Row(
-        children: [
-          FlatIconBadge(icon: icon, compact: true),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                EyebrowText(label),
-                const SizedBox(height: 4),
-                Text(
-                  '$value',
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    color: valueColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        EyebrowText(label),
+        const SizedBox(height: 6),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+            color: valueColor,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
-          Icon(Icons.arrow_outward_rounded, size: 14, color: p.borderStrong),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-class _TaskSectionCard extends StatelessWidget {
-  const _TaskSectionCard({
+class _TaskEditorialSection extends StatelessWidget {
+  const _TaskEditorialSection({
     required this.eyebrow,
     required this.title,
     required this.emptyMessage,
@@ -349,106 +321,160 @@ class _TaskSectionCard extends StatelessWidget {
     final p = context.palette;
     final localizations = MaterialLocalizations.of(context);
 
-    return FlatCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-            child: FlatSectionHeader(eyebrow: eyebrow, title: title),
-          ),
-          Divider(height: 1, color: p.border),
-          if (tasks.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Text(
-                emptyMessage,
-                style: Theme.of(context).textTheme.bodySmall,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        EyebrowText(eyebrow),
+        const SizedBox(height: 6),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(width: 10),
+            Text(
+              '${tasks.length}',
+              style: TaskspaceTheme.monoStyle(
+                context,
+                fontSize: 12,
+                color: p.textMuted,
               ),
-            )
-          else
-            for (var i = 0; i < tasks.length; i++) ...[
-              if (i > 0) Divider(height: 1, color: p.border),
-              InkWell(
-                onTap: () => onOpenTask(tasks[i]),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: tasks[i].status == 'completed'
-                            ? 'Mark as To Do'
-                            : 'Mark as completed',
-                        onPressed: canToggleTask
-                            ? () => onToggleTask(tasks[i])
-                            : null,
-                        icon: Icon(
-                          tasks[i].status == 'completed'
-                              ? Icons.check_circle_rounded
-                              : tasks[i].status == 'in_progress'
-                              ? Icons.play_circle_outline_rounded
-                              : Icons.radio_button_unchecked_rounded,
-                          size: 19,
-                          color: tasks[i].status == 'completed'
-                              ? p.positive
-                              : p.textMuted,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              tasks[i].title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(
-                                    fontWeight: FontWeight.w500,
-                                    decoration: tasks[i].status == 'completed'
-                                        ? TextDecoration.lineThrough
-                                        : null,
-                                  ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              [
-                                taskStatusLabel(tasks[i].status),
-                                if (tasks[i].projectName != null)
-                                  tasks[i].projectName!,
-                              ].join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      if (showDueDate && tasks[i].dueAt != null)
-                        FlatPill(
-                          label: localizations.formatShortDate(tasks[i].dueAt!),
-                          tone: tasks[i].isOverdue
-                              ? p.errorTone
-                              : p.neutralTone,
-                        )
-                      else
-                        FlatPill(
-                          label: priorityLabel(tasks[i].priority),
-                          tone: priorityTone(p, tasks[i].priority),
-                        ),
-                    ],
-                  ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Divider(height: 1, color: p.border),
+        if (tasks.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            child: Text(
+              emptyMessage,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: p.textMuted),
+            ),
+          )
+        else
+          for (var i = 0; i < tasks.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: p.border),
+            _EditorialTaskRow(
+              task: tasks[i],
+              canToggleTask: canToggleTask,
+              showDueDate: showDueDate,
+              dateLabel: tasks[i].dueAt == null
+                  ? null
+                  : localizations.formatShortDate(tasks[i].dueAt!),
+              onToggle: () => onToggleTask(tasks[i]),
+              onTap: () => onOpenTask(tasks[i]),
+            ),
+          ],
+        Divider(height: 1, color: p.border),
+      ],
+    );
+  }
+}
+
+class _EditorialTaskRow extends StatelessWidget {
+  const _EditorialTaskRow({
+    required this.task,
+    required this.canToggleTask,
+    required this.showDueDate,
+    required this.dateLabel,
+    required this.onToggle,
+    required this.onTap,
+  });
+
+  final TaskRecord task;
+  final bool canToggleTask;
+  final bool showDueDate;
+  final String? dateLabel;
+  final VoidCallback onToggle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final completed = task.status == 'completed';
+    final subtitleParts = [
+      taskStatusLabel(task.status),
+      if (task.projectName != null) task.projectName!,
+    ].join(' · ');
+
+    return InkWell(
+      onTap: onTap,
+      hoverColor: p.subtleSurface.withValues(alpha: 0.7),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 28,
+              height: 28,
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                tooltip: completed ? 'Mark as To Do' : 'Mark as completed',
+                onPressed: canToggleTask ? onToggle : null,
+                icon: Icon(
+                  completed
+                      ? Icons.check_circle_rounded
+                      : task.status == 'in_progress'
+                      ? Icons.play_circle_outline_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  size: 18,
+                  color: completed ? p.positive : p.textMuted,
                 ),
               ),
-            ],
-        ],
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    task.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: completed ? p.textMuted : p.textPrimary,
+                      decoration: completed ? TextDecoration.lineThrough : null,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitleParts,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 16),
+            if (showDueDate && dateLabel != null)
+              Text(
+                dateLabel!,
+                style: TaskspaceTheme.monoStyle(
+                  context,
+                  fontSize: 12,
+                  fontWeight: task.isOverdue
+                      ? FontWeight.w600
+                      : FontWeight.w400,
+                  color: task.isOverdue ? p.negative : p.textSecondary,
+                ),
+              )
+            else
+              Text(
+                priorityLabel(task.priority).toUpperCase(),
+                style: TaskspaceTheme.eyebrowStyle(
+                  context,
+                  color: priorityColor(p, task.priority),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -460,11 +486,14 @@ class _LoadError extends StatelessWidget {
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) => Center(
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 24),
     child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text('Could not open your local workspace.'),
-        TextButton(onPressed: onRetry, child: const Text('Try again')),
+        const SizedBox(height: 8),
+        OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
       ],
     ),
   );

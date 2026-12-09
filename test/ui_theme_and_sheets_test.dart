@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:teamko/data/local_database.dart';
+import 'package:teamko/ui/dashboard_page.dart';
 import 'package:teamko/ui/flat_components.dart';
 import 'package:teamko/ui/project_editor_dialog.dart';
 import 'package:teamko/ui/settings_panel.dart';
@@ -134,6 +135,66 @@ void main() {
         await verifySheet('Open Task Sheet', 'Create task');
         await verifySheet('Open Project Sheet', 'Create project');
         await verifySheet('Open Settings Sheet', 'Settings');
+      },
+    );
+
+    testWidgets(
+      'DashboardPage overview is centered without card containers',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final now = DateTime(2026, 12, 9);
+        final sampleTask = TaskRecord(
+          id: 'task-1',
+          workspaceId: 'ws-1',
+          projectId: 'proj-1',
+          projectName: 'Thesis Prototype',
+          title: 'Finalize system architecture',
+          description: '',
+          status: 'in_progress',
+          priority: 'high',
+          dueAt: now.add(const Duration(days: 2)),
+          createdAt: now,
+          updatedAt: now,
+          assigneeIds: const [],
+          assigneeNames: const [],
+        );
+        final summary = DashboardSummary(
+          workspaceId: 'ws-1',
+          workspaceName: 'Personal Workspace',
+          activeTasks: 4,
+          completedTasks: 2,
+          overdueTasks: 1,
+          activeProjects: 2,
+          upcomingTasks: [sampleTask],
+          recentlyUpdatedTasks: [sampleTask],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              dashboardSummaryProvider.overrideWith((ref) async => summary),
+              currentWorkspaceRoleProvider.overrideWith((ref) async => 'owner'),
+            ],
+            child: MaterialApp(
+              theme: TaskspaceTheme.light(),
+              home: const DashboardPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Overview'), findsOneWidget);
+        expect(find.text('Finalize system architecture'), findsNWidgets(2));
+        expect(find.byType(FlatCard), findsNothing);
+        expect(find.byType(Card), findsNothing);
+        expect(find.byType(FlatPill), findsNothing);
+
+        final headingRect = tester.getRect(find.text('Overview'));
+        expect(headingRect.left, greaterThan(200));
       },
     );
   });

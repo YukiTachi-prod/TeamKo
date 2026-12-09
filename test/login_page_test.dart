@@ -10,6 +10,7 @@ import 'package:teamko/data/local_database.dart';
 import 'package:teamko/data/supabase_config.dart';
 import 'package:teamko/data/supabase_remote_service.dart';
 import 'package:teamko/taskspace_app.dart';
+import 'package:teamko/ui/dashboard_page.dart';
 import 'package:teamko/ui/login_page.dart';
 
 class _NoOpRemoteService extends SupabaseRemoteService {
@@ -30,7 +31,7 @@ void main() {
   });
 
   testWidgets(
-    'starts on email/password LoginPage without manual Supabase fields or offline mode on non-mobile',
+    'skips sign-in and enters anonymously in debug mode',
     (tester) async {
       final db = await tester.runAsync(() => LocalDatabase.openInMemory());
       addTearDown(() => tester.runAsync(() => db!.close()));
@@ -38,6 +39,36 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [localDatabaseProvider.overrideWithValue(db!)],
+          child: const TaskspaceApp(),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pump();
+
+      expect(find.byType(LoginPage), findsNothing);
+      expect(find.byType(DashboardPage), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'starts on email/password LoginPage without manual Supabase fields or offline mode on non-mobile',
+    (tester) async {
+      final db = await tester.runAsync(() => LocalDatabase.openInMemory());
+      addTearDown(() => tester.runAsync(() => db!.close()));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localDatabaseProvider.overrideWithValue(db!),
+            debugAnonymousAuthProvider.overrideWithValue(false),
+          ],
           child: const TaskspaceApp(),
         ),
       );
@@ -61,7 +92,10 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [localDatabaseProvider.overrideWithValue(db!)],
+          overrides: [
+            localDatabaseProvider.overrideWithValue(db!),
+            debugAnonymousAuthProvider.overrideWithValue(false),
+          ],
           child: const TaskspaceApp(),
         ),
       );
@@ -115,6 +149,7 @@ void main() {
         ProviderScope(
           overrides: [
             localDatabaseProvider.overrideWithValue(db!),
+            debugAnonymousAuthProvider.overrideWithValue(false),
             supabaseAuthServiceProvider.overrideWithValue(
               SupabaseAuthService(client: mockClient),
             ),

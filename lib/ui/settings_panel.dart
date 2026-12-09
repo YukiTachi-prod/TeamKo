@@ -224,6 +224,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
   ) {
     final session = config?.session;
     final isOffline = config?.isOfflineMode ?? false;
+    final isAnonymousDebug = config?.isAnonymousDebug ?? false;
 
     return FlatCard(
       padding: const EdgeInsets.all(20),
@@ -234,7 +235,12 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
           const SizedBox(height: 6),
           Text('Workspace sync', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
-          if (session != null) ...[
+          if (isAnonymousDebug) ...[
+            Text(
+              'Running anonymously in debug mode. Sign-in is disabled for local development.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ] else if (session != null) ...[
             Text(
               'Signed in as ${session.displayName}${session.email.isNotEmpty ? ' (${session.email})' : ''}.',
               style: Theme.of(context).textTheme.bodySmall,
