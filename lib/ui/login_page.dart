@@ -170,8 +170,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 24,
+                  horizontal: 24,
+                  vertical: 28,
                 ),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
@@ -183,27 +183,28 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       children: [
                         Row(
                           children: [
-                            FlatIconBadge(
-                              icon: Icons.check_circle_outline_rounded,
-                              color: p.accent,
+                            const FlatIconBadge(
+                              icon: Icons.check_box_outlined,
                             ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('TeamKo', style: textTheme.titleLarge),
+                                  const EyebrowText('WORKSPACE ACCESS'),
                                   const SizedBox(height: 2),
-                                  Text(
-                                    _isSignUpMode
-                                        ? 'Create an account to sync your workspaces.'
-                                        : 'Sign in with your email and password.',
-                                    style: textTheme.bodySmall,
-                                  ),
+                                  Text('TeamKo', style: textTheme.titleLarge),
                                 ],
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _isSignUpMode
+                              ? 'Create an account to sync your workspaces.'
+                              : 'Sign in with your email and password.',
+                          style: textTheme.bodySmall,
                         ),
                         const SizedBox(height: 20),
                         SegmentedButton<bool>(
@@ -282,6 +283,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 _showPassword
                                     ? Icons.visibility_off_outlined
                                     : Icons.visibility_outlined,
+                                size: 18,
                               ),
                             ),
                           ),
@@ -291,8 +293,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           onPressed: _busy ? null : _submit,
                           child: _busy
                               ? SizedBox(
-                                  width: 18,
-                                  height: 18,
+                                  width: 16,
+                                  height: 16,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
                                     color: p.accentForeground,
@@ -303,12 +305,33 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 ),
                         ),
                         if (_statusMessage != null) ...[
-                          const SizedBox(height: 12),
-                          Text(
-                            _statusMessage!,
-                            style: textTheme.bodyMedium?.copyWith(
-                              color: _statusIsError ? p.negative : p.positive,
-                            ),
+                          const SizedBox(height: 14),
+                          Builder(
+                            builder: (context) {
+                              final tone = _statusIsError
+                                  ? p.errorTone
+                                  : p.successTone;
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tone.background,
+                                  borderRadius: BorderRadius.circular(
+                                    TaskspaceTheme.controlRadius,
+                                  ),
+                                  border: Border.all(color: tone.border),
+                                ),
+                                child: Text(
+                                  _statusMessage!,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: tone.foreground,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                         ],
                       ],

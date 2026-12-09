@@ -6,56 +6,15 @@ import 'flat_components.dart';
 import 'task_editor_dialog.dart';
 import 'theme.dart';
 
+/// Opens task details in a left-sided sheet occupying at least 2/3 of the screen.
 Future<void> showTaskDetailPanel(
   BuildContext context,
   String taskId,
-) async {
-  final width = MediaQuery.sizeOf(context).width;
-  if (width < 700) {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => FractionallySizedBox(
-        heightFactor: 0.92,
-        child: TaskDetailPanel(taskId: taskId),
-      ),
-    );
-    return;
-  }
-
-  await showGeneralDialog<void>(
+) {
+  return showLeftSideSheet<void>(
     context: context,
-    barrierDismissible: true,
     barrierLabel: 'Close task details',
-    barrierColor: Colors.black38,
-    transitionDuration: const Duration(milliseconds: 180),
-    pageBuilder: (context, _, _) => Align(
-      alignment: Alignment.centerRight,
-      child: Material(
-        elevation: 0,
-        color: context.palette.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.horizontal(
-            left: Radius.circular(TaskspaceTheme.sheetRadius),
-          ),
-          side: BorderSide(color: context.palette.border),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: SizedBox(
-          width: 470,
-          height: double.infinity,
-          child: SafeArea(child: TaskDetailPanel(taskId: taskId)),
-        ),
-      ),
-    ),
-    transitionBuilder: (context, animation, _, child) {
-      final offset = Tween<Offset>(
-        begin: const Offset(0.18, 0),
-        end: Offset.zero,
-      ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
-      return SlideTransition(position: offset, child: child);
-    },
+    builder: (_) => TaskDetailPanel(taskId: taskId),
   );
 }
 
@@ -71,24 +30,28 @@ class TaskDetailPanel extends ConsumerStatefulWidget {
 class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
   final _subtaskController = TextEditingController();
   final _commentController = TextEditingController();
+  final _newTagController = TextEditingController();
   bool _submittingSubtask = false;
   bool _submittingComment = false;
+  bool _showInlineTagForm = false;
+  bool _creatingTag = false;
 
   @override
   void dispose() {
     _subtaskController.dispose();
     _commentController.dispose();
+    _newTagController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final taskAsync = ref.watch(taskByIdProvider(widget.taskId));
     final subtasksAsync = ref.watch(subtasksProvider(widget.taskId));
     final commentsAsync = ref.watch(taskCommentsProvider(widget.taskId));
     final activityAsync = ref.watch(taskActivityProvider(widget.taskId));
     final allTagsAsync = ref.watch(tagsProvider);
-    final colors = Theme.of(context).colorScheme;
 
     return taskAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -100,17 +63,24 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
       ),
       data: (task) {
         if (task == null) {
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('This task is no longer available.'),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Close'),
-                ),
-              ],
+          return LeftSheetScaffold(
+            eyebrow: 'TASK',
+            title: 'Task unavailable',
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'This task is no longer available.',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Close'),
+                  ),
+                ],
+              ),
             ),
           );
         }
@@ -124,212 +94,188 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
         final completedSubtasks = subtasks
             .where((s) => s.status == 'completed')
             .length;
+        final role =
+            ref.watch(currentWorkspaceRoleProvider).asData?.value ?? 'owner';
+        final canToggle = canToggleTaskCompletion(role);
 
-        return Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
-              child: Row(
+        return LeftSheetScaffold(
+          eyebrow: task.projectName?.toUpperCase() ?? 'TASK DETAILS',
+          title: task.title,
+          headerActions: [
+            OutlinedButton.icon(
+              onPressed: () => _openEditSheet(task),
+              icon: const Icon(Icons.edit_outlined, size: 15),
+              label: const Text('Edit'),
+            ),
+            const SizedBox(width: 4),
+            PopupMenuButton<String>(
+              tooltip: 'More actions',
+              onSelected: (action) {
+                if (action == 'duplicate') _duplicateTask(task);
+                if (action == 'delete') _deleteTask(task);
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'duplicate',
+                  child: Text('Duplicate task'),
+                ),
+                PopupMenuItem(value: 'delete', child: Text('Delete task')),
+              ],
+            ),
+          ],
+          body: LayoutBuilder(
+            builder: (context, constraints) {
+              final twoColumn = constraints.maxWidth >= 680;
+
+              final mainColumn = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Text(
-                      task.projectName ?? 'Task details',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: colors.onSurfaceVariant,
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: canToggle
+                            ? () async {
+                                final next = task.status == 'completed'
+                                    ? 'todo'
+                                    : 'completed';
+                                await ref
+                                    .read(localDatabaseProvider)
+                                    .updateTaskStatus(task.id, next);
+                                invalidateWorkspaceData(ref);
+                              }
+                            : null,
+                        icon: Icon(
+                          task.status == 'completed'
+                              ? Icons.check_circle_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          size: 16,
+                          color: task.status == 'completed'
+                              ? p.positive
+                              : p.textSecondary,
+                        ),
+                        label: Text(
+                          task.status == 'completed'
+                              ? 'Completed'
+                              : 'Mark complete',
+                        ),
                       ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Edit task',
-                    onPressed: () => _openEditDialog(task),
-                    icon: const Icon(Icons.edit_outlined, size: 19),
-                  ),
-                  PopupMenuButton<String>(
-                    tooltip: 'More actions',
-                    onSelected: (action) {
-                      if (action == 'duplicate') _duplicateTask(task);
-                      if (action == 'delete') _deleteTask(task);
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: 'duplicate',
-                        child: Text('Duplicate task'),
+                      const SizedBox(width: 8),
+                      FlatPill(
+                        label: taskStatusLabel(task.status),
+                        tone: taskStatusTone(p, task.status),
                       ),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text('Delete task'),
+                      const SizedBox(width: 6),
+                      FlatPill(
+                        label: priorityLabel(task.priority),
+                        tone: priorityTone(p, task.priority),
                       ),
                     ],
                   ),
-                  IconButton(
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-                children: [
-                  Builder(
-                    builder: (context) {
-                      final role =
-                          ref.watch(currentWorkspaceRoleProvider).asData?.value ??
-                          'owner';
-                      final canToggle = canToggleTaskCompletion(role);
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: task.status == 'completed'
-                                ? 'Mark as To Do'
-                                : 'Mark as completed',
-                            onPressed: canToggle
-                                ? () async {
-                                    final next = task.status == 'completed'
-                                        ? 'todo'
-                                        : 'completed';
-                                    await ref
-                                        .read(localDatabaseProvider)
-                                        .updateTaskStatus(task.id, next);
-                                    invalidateWorkspaceData(ref);
-                                  }
-                                : null,
-                            icon: Icon(
-                              task.status == 'completed'
-                                  ? Icons.check_circle_rounded
-                                  : Icons.radio_button_unchecked_rounded,
-                              color: task.status == 'completed'
-                                  ? colors.primary
-                                  : colors.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              task.title,
-                              style: Theme.of(context).textTheme.titleLarge
-                                  ?.copyWith(
-                                    decoration: task.status == 'completed'
-                                        ? TextDecoration.lineThrough
-                                        : null,
-                                  ),
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
                   if (task.description.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    const EyebrowText('DESCRIPTION'),
                     const SizedBox(height: 8),
                     Text(
                       task.description,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodyMedium?.copyWith(color: p.textSecondary),
                     ),
                   ],
-                  const SizedBox(height: 18),
-                  _PropertiesCard(
-                    task: task,
-                    allTags: allTags,
-                    onStatusChanged: (status) async {
-                      await ref
-                          .read(localDatabaseProvider)
-                          .updateTaskStatus(task.id, status);
-                      invalidateWorkspaceData(ref);
-                    },
-                    onPriorityChanged: (priority) async {
-                      await ref
-                          .read(localDatabaseProvider)
-                          .updateTaskPriority(task.id, priority);
-                      invalidateWorkspaceData(ref);
-                    },
-                    onSelectDueDate: () => _pickDueDate(task),
-                    onClearDueDate: () async {
-                      await ref
-                          .read(localDatabaseProvider)
-                          .updateTaskDueDate(task.id, null);
-                      invalidateWorkspaceData(ref);
-                    },
-                    onToggleTag: (tag, assign) async {
-                      await ref
-                          .read(localDatabaseProvider)
-                          .toggleTaskTag(
-                            taskId: task.id,
-                            tag: tag,
-                            assign: assign,
-                          );
-                      invalidateWorkspaceData(ref);
-                    },
-                    onCreateTag: () => _createAndAssignTag(task),
-                  ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 24),
                   // Subtasks
                   Row(
                     children: [
-                      Text(
-                        'Subtasks',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
+                      const EyebrowText('SUBTASKS'),
                       const SizedBox(width: 8),
                       if (subtasks.isNotEmpty)
                         Text(
                           '$completedSubtasks/${subtasks.length}',
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: colors.onSurfaceVariant),
+                          style: TaskspaceTheme.monoStyle(
+                            context,
+                            fontSize: 11.5,
+                            color: p.textMuted,
+                          ),
                         ),
                     ],
                   ),
                   if (subtasks.isNotEmpty) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 10),
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: BorderRadius.circular(2),
                       child: LinearProgressIndicator(
                         value: completedSubtasks / subtasks.length,
-                        minHeight: 5,
-                        backgroundColor: colors.surfaceContainerHighest,
+                        minHeight: 4,
+                        color: p.accent,
+                        backgroundColor: p.subtleSurface,
                       ),
                     ),
                   ],
-                  const SizedBox(height: 8),
-                  for (final sub in subtasks)
-                    Row(
-                      children: [
-                        Checkbox(
-                          visualDensity: VisualDensity.compact,
-                          value: sub.status == 'completed',
-                          onChanged: (_) => _toggleSubtask(sub.id),
+                  const SizedBox(height: 10),
+                  if (subtasks.isNotEmpty)
+                    Container(
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(
+                          TaskspaceTheme.cardRadius,
                         ),
-                        Expanded(
-                          child: Text(
-                            sub.title,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  decoration: sub.status == 'completed'
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                                  color: sub.status == 'completed'
-                                      ? colors.onSurfaceVariant
-                                      : null,
-                                ),
-                          ),
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          tooltip: 'Remove subtask',
-                          onPressed: () => _deleteSubtask(sub.id),
-                          icon: const Icon(Icons.close_rounded, size: 16),
-                        ),
-                      ],
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < subtasks.length; i++) ...[
+                            if (i > 0) Divider(height: 1, color: p.border),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              child: Row(
+                                children: [
+                                  Checkbox(
+                                    visualDensity: VisualDensity.compact,
+                                    value: subtasks[i].status == 'completed',
+                                    onChanged: (_) =>
+                                        _toggleSubtask(subtasks[i].id),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      subtasks[i].title,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            decoration:
+                                                subtasks[i].status ==
+                                                    'completed'
+                                                ? TextDecoration.lineThrough
+                                                : null,
+                                            color:
+                                                subtasks[i].status ==
+                                                    'completed'
+                                                ? p.textMuted
+                                                : p.textPrimary,
+                                          ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    tooltip: 'Remove subtask',
+                                    onPressed: () =>
+                                        _deleteSubtask(subtasks[i].id),
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 15,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
@@ -343,45 +289,46 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton.tonal(
+                      OutlinedButton(
                         onPressed: _submittingSubtask ? null : _addSubtask,
                         child: const Text('Add'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 28),
                   // Comments
                   Row(
                     children: [
-                      Text(
-                        'Comments',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
+                      const EyebrowText('COMMENTS'),
                       const SizedBox(width: 8),
                       if (comments.isNotEmpty)
                         Text(
                           '${comments.length}',
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: colors.onSurfaceVariant),
+                          style: TaskspaceTheme.monoStyle(
+                            context,
+                            fontSize: 11.5,
+                            color: p.textMuted,
+                          ),
                         ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   if (comments.isEmpty)
                     Text(
                       'No comments yet.',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
                     )
                   else
                     for (final comment in comments) ...[
                       Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: context.palette.subtleSurface,
-                          borderRadius: BorderRadius.circular(14),
+                          color: p.background,
+                          borderRadius: BorderRadius.circular(
+                            TaskspaceTheme.cardRadius,
+                          ),
+                          border: Border.all(color: p.border),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -393,24 +340,25 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                                       ? '?'
                                       : comment.authorName[0].toUpperCase(),
                                   compact: true,
-                                  color: context.palette.accent,
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
                                     comment.authorName,
                                     style: Theme.of(
                                       context,
-                                    ).textTheme.labelMedium,
+                                    ).textTheme.labelLarge,
                                   ),
                                 ),
                                 Text(
                                   _formatTimestamp(context, comment.createdAt),
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(
-                                        color: colors.onSurfaceVariant,
-                                      ),
+                                  style: TaskspaceTheme.monoStyle(
+                                    context,
+                                    fontSize: 11,
+                                    color: p.textMuted,
+                                  ),
                                 ),
+                                const SizedBox(width: 4),
                                 IconButton(
                                   visualDensity: VisualDensity.compact,
                                   padding: EdgeInsets.zero,
@@ -427,7 +375,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 8),
                             Text(
                               comment.body,
                               style: Theme.of(context).textTheme.bodyMedium,
@@ -458,33 +406,78 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
-                  // Activity History
-                  Text(
-                    'Activity',
-                    style: Theme.of(context).textTheme.titleSmall,
+                ],
+              );
+
+              final sidebarColumn = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const EyebrowText('PROPERTIES'),
+                  const SizedBox(height: 12),
+                  _PropertiesCard(
+                    task: task,
+                    allTags: allTags,
+                    showInlineTagForm: _showInlineTagForm,
+                    newTagController: _newTagController,
+                    creatingTag: _creatingTag,
+                    onStatusChanged: (status) async {
+                      await ref
+                          .read(localDatabaseProvider)
+                          .updateTaskStatus(task.id, status);
+                      invalidateWorkspaceData(ref);
+                    },
+                    onPriorityChanged: (priority) async {
+                      await ref
+                          .read(localDatabaseProvider)
+                          .updateTaskPriority(task.id, priority);
+                      invalidateWorkspaceData(ref);
+                    },
+                    onSelectDueDate: () => _pickDueDate(task),
+                    onClearDueDate: () async {
+                      await ref
+                          .read(localDatabaseProvider)
+                          .updateTaskDueDate(task.id, null);
+                      invalidateWorkspaceData(ref);
+                    },
+                    onToggleTag: (tag, assign) async {
+                      await ref
+                          .read(localDatabaseProvider)
+                          .toggleTaskTag(
+                            taskId: task.id,
+                            tag: tag,
+                            assign: assign,
+                          );
+                      invalidateWorkspaceData(ref);
+                    },
+                    onToggleTagForm: () => setState(
+                      () => _showInlineTagForm = !_showInlineTagForm,
+                    ),
+                    onSubmitNewTag: () => _createAndAssignInlineTag(task),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 24),
+                  const EyebrowText('ACTIVITY'),
+                  const SizedBox(height: 12),
                   if (activity.isEmpty)
                     Text(
                       'No activity recorded yet.',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
                     )
                   else
                     for (final item in activity)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.only(bottom: 12),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Icon(
-                                Icons.circle,
-                                size: 7,
-                                color: colors.onSurfaceVariant,
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: p.borderStrong,
+                                  borderRadius: BorderRadius.circular(1),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -498,14 +491,14 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                                       context,
                                     ).textTheme.bodySmall,
                                   ),
+                                  const SizedBox(height: 2),
                                   Text(
                                     _formatTimestamp(context, item.createdAt),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          color: colors.onSurfaceVariant,
-                                        ),
+                                    style: TaskspaceTheme.monoStyle(
+                                      context,
+                                      fontSize: 11,
+                                      color: p.textMuted,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -514,9 +507,49 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         ),
                       ),
                 ],
-              ),
-            ),
-          ],
+              );
+
+              if (twoColumn) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      flex: 6,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(24),
+                        child: mainColumn,
+                      ),
+                    ),
+                    VerticalDivider(width: 1, color: p.border),
+                    Expanded(
+                      flex: 4,
+                      child: Container(
+                        color: p.background,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(24),
+                          child: sidebarColumn,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              }
+
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    mainColumn,
+                    const SizedBox(height: 24),
+                    Divider(height: 1, color: p.border),
+                    const SizedBox(height: 24),
+                    sidebarColumn,
+                  ],
+                ),
+              );
+            },
+          ),
         );
       },
     );
@@ -531,13 +564,11 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
     return '$date · $time';
   }
 
-  Future<void> _openEditDialog(TaskRecord task) async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => TaskEditorDialog(
-        task: task,
-        onSaved: () => invalidateWorkspaceData(ref),
-      ),
+  Future<void> _openEditSheet(TaskRecord task) async {
+    await showTaskEditorSheet(
+      context,
+      task: task,
+      onSaved: () => invalidateWorkspaceData(ref),
     );
   }
 
@@ -554,48 +585,31 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
     invalidateWorkspaceData(ref);
   }
 
-  Future<void> _createAndAssignTag(TaskRecord task) async {
-    final controller = TextEditingController();
-    final name = await showDialog<String?>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('New tag'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 40,
-          decoration: const InputDecoration(
-            labelText: 'Tag name',
-            hintText: 'e.g. urgent-fix, thesis',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (v) => Navigator.of(context).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Create'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (name == null || name.trim().isEmpty) return;
-    final existingCount = (ref.read(tagsProvider).asData?.value ?? const [])
-        .length;
-    final color = kTagColorHexes[existingCount % kTagColorHexes.length];
-    final db = ref.read(localDatabaseProvider);
-    final tag = await db.createTag(
-      workspaceId: task.workspaceId,
-      name: name,
-      color: color,
-    );
-    await db.toggleTaskTag(taskId: task.id, tag: tag, assign: true);
-    invalidateWorkspaceData(ref);
+  Future<void> _createAndAssignInlineTag(TaskRecord task) async {
+    final name = _newTagController.text.trim();
+    if (name.isEmpty) return;
+    setState(() => _creatingTag = true);
+    try {
+      final existingCount = (ref.read(tagsProvider).asData?.value ?? const [])
+          .length;
+      final color = kTagColorHexes[existingCount % kTagColorHexes.length];
+      final db = ref.read(localDatabaseProvider);
+      final tag = await db.createTag(
+        workspaceId: task.workspaceId,
+        name: name,
+        color: color,
+      );
+      await db.toggleTaskTag(taskId: task.id, tag: tag, assign: true);
+      invalidateWorkspaceData(ref);
+      if (mounted) {
+        setState(() {
+          _newTagController.clear();
+          _showInlineTagForm = false;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _creatingTag = false);
+    }
   }
 
   Future<void> _addSubtask() async {
@@ -660,12 +674,17 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
         title: const Text('Delete this task?'),
         content: Text('“${task.title}” will be removed from your lists.'),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton.tonal(
+          FilledButton(
             onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: context.palette.negative,
+              foregroundColor: Colors.white,
+              side: BorderSide(color: context.palette.negative),
+            ),
             child: const Text('Delete'),
           ),
         ],
@@ -682,158 +701,189 @@ class _PropertiesCard extends StatelessWidget {
   const _PropertiesCard({
     required this.task,
     required this.allTags,
+    required this.showInlineTagForm,
+    required this.newTagController,
+    required this.creatingTag,
     required this.onStatusChanged,
     required this.onPriorityChanged,
     required this.onSelectDueDate,
     required this.onClearDueDate,
     required this.onToggleTag,
-    required this.onCreateTag,
+    required this.onToggleTagForm,
+    required this.onSubmitNewTag,
   });
 
   final TaskRecord task;
   final List<TagRecord> allTags;
+  final bool showInlineTagForm;
+  final TextEditingController newTagController;
+  final bool creatingTag;
   final ValueChanged<String> onStatusChanged;
   final ValueChanged<String> onPriorityChanged;
   final VoidCallback onSelectDueDate;
   final VoidCallback onClearDueDate;
   final void Function(TagRecord tag, bool assign) onToggleTag;
-  final VoidCallback onCreateTag;
+  final VoidCallback onToggleTagForm;
+  final VoidCallback onSubmitNewTag;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final p = context.palette;
     final assignedTagIds = task.tags.map((t) => t.id).toSet();
 
     return FlatCard(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _PropertyRow(
-              label: 'Status',
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  isDense: true,
-                  value: task.status,
-                  items: kTaskStatuses
-                      .map(
-                        (s) => DropdownMenuItem(
-                          value: s,
-                          child: Text(taskStatusLabel(s)),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) onStatusChanged(v);
-                  },
-                ),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _PropertyRow(
+            label: 'Status',
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                isDense: true,
+                value: task.status,
+                items: kTaskStatuses
+                    .map(
+                      (s) => DropdownMenuItem(
+                        value: s,
+                        child: Text(taskStatusLabel(s)),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) onStatusChanged(v);
+                },
               ),
             ),
-            const Divider(height: 16),
-            _PropertyRow(
-              label: 'Priority',
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  isDense: true,
-                  value: task.priority,
-                  items: kPriorities
-                      .map(
-                        (p) => DropdownMenuItem(
-                          value: p,
-                          child: Text(priorityLabel(p)),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) onPriorityChanged(v);
-                  },
-                ),
+          ),
+          Divider(height: 18, color: p.border),
+          _PropertyRow(
+            label: 'Priority',
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                isDense: true,
+                value: task.priority,
+                items: kPriorities
+                    .map(
+                      (pr) => DropdownMenuItem(
+                        value: pr,
+                        child: Text(priorityLabel(pr)),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) onPriorityChanged(v);
+                },
               ),
             ),
-            const Divider(height: 16),
-            _PropertyRow(
-              label: 'Due date',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: onSelectDueDate,
-                    icon: const Icon(Icons.calendar_today_outlined, size: 15),
-                    label: Text(
-                      task.dueAt == null
-                          ? 'Set due date'
-                          : MaterialLocalizations.of(
-                              context,
-                            ).formatMediumDate(task.dueAt!),
-                      style: task.isOverdue
-                          ? TextStyle(
-                              color: colors.error,
-                              fontWeight: FontWeight.w600,
-                            )
-                          : null,
-                    ),
-                  ),
-                  if (task.dueAt != null)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Clear due date',
-                      onPressed: onClearDueDate,
-                      icon: const Icon(Icons.close_rounded, size: 15),
-                    ),
-                ],
-              ),
-            ),
-            const Divider(height: 16),
-            _PropertyRow(
-              label: 'Assignees',
-              child: Text(
-                task.assigneeNames.isEmpty
-                    ? 'Unassigned'
-                    : task.assigneeNames.join(', '),
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ),
-            const Divider(height: 16),
-            Row(
+          ),
+          Divider(height: 18, color: p.border),
+          _PropertyRow(
+            label: 'Due date',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  'Tags',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                const Spacer(),
                 TextButton.icon(
                   style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                     visualDensity: VisualDensity.compact,
                   ),
-                  onPressed: onCreateTag,
-                  icon: const Icon(Icons.add_rounded, size: 15),
-                  label: const Text('Tag'),
+                  onPressed: onSelectDueDate,
+                  icon: const Icon(Icons.calendar_today_outlined, size: 14),
+                  label: Text(
+                    task.dueAt == null
+                        ? 'Set due date'
+                        : MaterialLocalizations.of(
+                            context,
+                          ).formatMediumDate(task.dueAt!),
+                    style: task.isOverdue
+                        ? TextStyle(
+                            color: p.negative,
+                            fontWeight: FontWeight.w600,
+                          )
+                        : TextStyle(color: p.textPrimary),
+                  ),
+                ),
+                if (task.dueAt != null)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Clear due date',
+                    onPressed: onClearDueDate,
+                    icon: const Icon(Icons.close_rounded, size: 14),
+                  ),
+              ],
+            ),
+          ),
+          Divider(height: 18, color: p.border),
+          _PropertyRow(
+            label: 'Assignees',
+            child: Text(
+              task.assigneeNames.isEmpty
+                  ? 'Unassigned'
+                  : task.assigneeNames.join(', '),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+          Divider(height: 18, color: p.border),
+          Row(
+            children: [
+              Text('Tags', style: Theme.of(context).textTheme.bodySmall),
+              const Spacer(),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: onToggleTagForm,
+                icon: Icon(
+                  showInlineTagForm ? Icons.close_rounded : Icons.add_rounded,
+                  size: 14,
+                ),
+                label: Text(showInlineTagForm ? 'Close' : 'Tag'),
+              ),
+            ],
+          ),
+          if (showInlineTagForm) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: newTagController,
+                    enabled: !creatingTag,
+                    maxLength: 40,
+                    decoration: const InputDecoration(
+                      hintText: 'Tag name…',
+                      counterText: '',
+                    ),
+                    onSubmitted: (_) => onSubmitNewTag(),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                OutlinedButton(
+                  onPressed: creatingTag ? null : onSubmitNewTag,
+                  child: const Text('Add'),
                 ),
               ],
             ),
-            if (allTags.isNotEmpty)
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: allTags.map((tag) {
-                  final selected = assignedTagIds.contains(tag.id);
-                  return FilterChip(
-                    visualDensity: VisualDensity.compact,
-                    selected: selected,
-                    label: Text('#${tag.name}'),
-                    onSelected: (v) => onToggleTag(tag, v),
-                  );
-                }).toList(),
-              ),
+            const SizedBox(height: 8),
           ],
-        ),
-      );
+          if (allTags.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: allTags.map((tag) {
+                final selected = assignedTagIds.contains(tag.id);
+                return FilterChip(
+                  visualDensity: VisualDensity.compact,
+                  selected: selected,
+                  label: Text('#${tag.name}'),
+                  onSelected: (v) => onToggleTag(tag, v),
+                );
+              }).toList(),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -848,13 +898,8 @@ class _PropertyRow extends StatelessWidget {
     return Row(
       children: [
         SizedBox(
-          width: 86,
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
+          width: 84,
+          child: Text(label, style: Theme.of(context).textTheme.bodySmall),
         ),
         Expanded(
           child: Align(alignment: Alignment.centerLeft, child: child),

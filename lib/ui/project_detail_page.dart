@@ -22,9 +22,11 @@ class ProjectDetailPage extends ConsumerWidget {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1220),
+            constraints: const BoxConstraints(
+              maxWidth: TaskspaceTheme.maxContainerWidth,
+            ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
               child: projectAsync.when(
                 loading: () =>
                     const Center(child: CircularProgressIndicator()),
@@ -43,7 +45,7 @@ class ProjectDetailPage extends ConsumerWidget {
                         children: [
                           const Text('Project not found.'),
                           const SizedBox(height: 8),
-                          TextButton(
+                          OutlinedButton(
                             onPressed: () => context.go('/projects'),
                             child: const Text('Back to projects'),
                           ),
@@ -61,7 +63,7 @@ class ProjectDetailPage extends ConsumerWidget {
                             onPressed: () => context.go('/projects'),
                             icon: const Icon(
                               Icons.arrow_back_rounded,
-                              size: 17,
+                              size: 16,
                             ),
                             label: const Text('Projects'),
                           ),
@@ -71,9 +73,9 @@ class ProjectDetailPage extends ConsumerWidget {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
                       FlatCard(
-                        padding: const EdgeInsets.all(18),
+                        padding: const EdgeInsets.all(20),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -82,7 +84,6 @@ class ProjectDetailPage extends ConsumerWidget {
                               children: [
                                 FlatIconBadge(
                                   icon: projectIconData(project.icon),
-                                  color: p.accent,
                                 ),
                                 const SizedBox(width: 14),
                                 Expanded(
@@ -105,7 +106,7 @@ class ProjectDetailPage extends ConsumerWidget {
                                           ).textTheme.bodySmall,
                                         ),
                                       ],
-                                      const SizedBox(height: 10),
+                                      const SizedBox(height: 12),
                                       Wrap(
                                         spacing: 8,
                                         runSpacing: 6,
@@ -116,7 +117,7 @@ class ProjectDetailPage extends ConsumerWidget {
                                             label: projectStatusLabel(
                                               project.status,
                                             ),
-                                            color: projectStatusColor(
+                                            tone: projectStatusTone(
                                               p,
                                               project.status,
                                             ),
@@ -124,7 +125,7 @@ class ProjectDetailPage extends ConsumerWidget {
                                           FlatPill(
                                             label:
                                                 '${priorityLabel(project.priority)} priority',
-                                            color: priorityColor(
+                                            tone: priorityTone(
                                               p,
                                               project.priority,
                                             ),
@@ -136,9 +137,11 @@ class ProjectDetailPage extends ConsumerWidget {
                                             ),
                                           Text(
                                             '${project.completedTasks}/${project.totalTasks} tasks completed',
-                                            style: Theme.of(
+                                            style: TaskspaceTheme.monoStyle(
                                               context,
-                                            ).textTheme.labelSmall,
+                                              fontSize: 11.5,
+                                              color: p.textMuted,
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -146,28 +149,25 @@ class ProjectDetailPage extends ConsumerWidget {
                                   ),
                                 ),
                                 OutlinedButton.icon(
-                                  onPressed: () => showDialog<void>(
-                                    context: context,
-                                    builder: (_) => ProjectEditorDialog(
-                                      project: project,
-                                      onSaved: () =>
-                                          invalidateWorkspaceData(ref),
-                                    ),
+                                  onPressed: () => showProjectEditorSheet(
+                                    context,
+                                    project: project,
+                                    onSaved: () => invalidateWorkspaceData(ref),
                                   ),
                                   icon: const Icon(
                                     Icons.edit_outlined,
-                                    size: 17,
+                                    size: 16,
                                   ),
                                   label: const Text('Edit'),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 14),
+                            const SizedBox(height: 16),
                             ClipRRect(
-                              borderRadius: BorderRadius.circular(999),
+                              borderRadius: BorderRadius.circular(2),
                               child: LinearProgressIndicator(
                                 value: project.progress,
-                                minHeight: 6,
+                                minHeight: 4,
                                 color: p.accent,
                                 backgroundColor: p.subtleSurface,
                               ),
@@ -175,7 +175,7 @@ class ProjectDetailPage extends ConsumerWidget {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 18),
                       Expanded(
                         child: TaskWorkspaceView(
                           assignedToMe: false,

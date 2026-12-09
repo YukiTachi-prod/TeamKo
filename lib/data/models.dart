@@ -538,14 +538,14 @@ const kTaskSortOptions = [
 const kDeadlineFilters = ['overdue', 'today', 'upcoming', 'no_due_date'];
 
 const kTagColorHexes = [
-  '#3B82F6',
-  '#10B981',
-  '#F59E0B',
-  '#EC4899',
-  '#8B5CF6',
-  '#06B6D4',
-  '#EF4444',
-  '#64748B',
+  '#0F4C81',
+  '#065F46',
+  '#B45309',
+  '#9F1239',
+  '#475569',
+  '#0F766E',
+  '#B91C1C',
+  '#52525B',
 ];
 
 String taskStatusLabel(String status) => switch (status) {

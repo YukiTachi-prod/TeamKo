@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/local_database.dart';
+import 'flat_components.dart';
+import 'theme.dart';
 
 const kProjectIconMap = <String, IconData>{
   'folder': Icons.folder_outlined,
@@ -16,6 +18,21 @@ const kProjectIconMap = <String, IconData>{
 
 IconData projectIconData(String? key) =>
     kProjectIconMap[key] ?? Icons.folder_outlined;
+
+/// Opens the project editor in a left-sided sheet occupying at least 2/3 of the screen.
+Future<void> showProjectEditorSheet(
+  BuildContext context, {
+  ProjectRecord? project,
+  required VoidCallback onSaved,
+}) {
+  return showLeftSideSheet<void>(
+    context: context,
+    barrierLabel: project == null
+        ? 'Close new project form'
+        : 'Close edit project form',
+    builder: (_) => ProjectEditorDialog(project: project, onSaved: onSaved),
+  );
+}
 
 class ProjectEditorDialog extends ConsumerStatefulWidget {
   const ProjectEditorDialog({this.project, required this.onSaved, super.key});
@@ -59,21 +76,25 @@ class _ProjectEditorDialogState extends ConsumerState<ProjectEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final isEditing = widget.project != null;
-    final colors = Theme.of(context).colorScheme;
     final localizations = MaterialLocalizations.of(context);
 
-    return AlertDialog(
-      title: Text(isEditing ? 'Edit project' : 'New project'),
-      content: SizedBox(
-        width: 480,
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+    return LeftSheetScaffold(
+      eyebrow: isEditing ? 'PROJECT EDITOR' : 'NEW PROJECT',
+      title: isEditing ? 'Edit project' : 'Create project',
+      subtitle: 'Organize related tasks, milestones, and target deadlines.',
+      body: Form(
+        key: _formKey,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final twoColumn = constraints.maxWidth >= 660;
+
+            final primarySection = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const EyebrowText('IDENTITY'),
+                const SizedBox(height: 12),
                 TextFormField(
                   controller: _nameController,
                   autofocus: !isEditing,
@@ -90,107 +111,99 @@ class _ProjectEditorDialogState extends ConsumerState<ProjectEditorDialog> {
                   },
                   onFieldSubmitted: (_) => _save(),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 TextFormField(
                   controller: _descriptionController,
-                  maxLines: 3,
+                  maxLines: 5,
+                  minLines: 3,
                   decoration: const InputDecoration(
                     labelText: 'Description',
+                    hintText: 'Brief scope and objectives…',
                     alignLabelWithHint: true,
                   ),
                 ),
-                const SizedBox(height: 14),
-                Text(
-                  'Icon',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 20),
+                const EyebrowText('ICON'),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: kProjectIconMap.entries.map((entry) {
                     final selected = _icon == entry.key;
                     return InkWell(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(
+                        TaskspaceTheme.controlRadius,
+                      ),
                       onTap: () => setState(() => _icon = entry.key),
                       child: Container(
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: selected
-                              ? colors.primaryContainer
-                              : colors.surfaceContainerHighest.withValues(
-                                  alpha: 0.5,
-                                ),
-                          borderRadius: BorderRadius.circular(10),
+                          color: selected ? p.accent : p.subtleSurface,
+                          borderRadius: BorderRadius.circular(
+                            TaskspaceTheme.controlRadius,
+                          ),
                           border: Border.all(
-                            color: selected
-                                ? colors.primary
-                                : Colors.transparent,
+                            color: selected ? p.accent : p.border,
+                            width: 1,
                           ),
                         ),
                         child: Icon(
                           entry.value,
-                          size: 20,
+                          size: 18,
                           color: selected
-                              ? colors.onPrimaryContainer
-                              : colors.onSurfaceVariant,
+                              ? p.accentForeground
+                              : p.textSecondary,
                         ),
                       ),
                     );
                   }).toList(),
                 ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _status,
-                        decoration: const InputDecoration(
-                          labelText: 'Status',
+              ],
+            );
+
+            final propertiesSection = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const EyebrowText('CLASSIFICATION'),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _status,
+                  decoration: const InputDecoration(labelText: 'Status'),
+                  items: kProjectStatuses
+                      .map(
+                        (s) => DropdownMenuItem(
+                          value: s,
+                          child: Text(projectStatusLabel(s)),
                         ),
-                        items: kProjectStatuses
-                            .map(
-                              (s) => DropdownMenuItem(
-                                value: s,
-                                child: Text(projectStatusLabel(s)),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (value) => setState(() => _status = value!),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _priority,
-                        decoration: const InputDecoration(
-                          labelText: 'Priority',
-                        ),
-                        items: kPriorities
-                            .map(
-                              (p) => DropdownMenuItem(
-                                value: p,
-                                child: Text(priorityLabel(p)),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (value) =>
-                            setState(() => _priority = value!),
-                      ),
-                    ),
-                  ],
+                      )
+                      .toList(),
+                  onChanged: (value) => setState(() => _status = value!),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _priority,
+                  decoration: const InputDecoration(labelText: 'Priority'),
+                  items: kPriorities
+                      .map(
+                        (pr) => DropdownMenuItem(
+                          value: pr,
+                          child: Text(priorityLabel(pr)),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) => setState(() => _priority = value!),
+                ),
+                const SizedBox(height: 20),
+                const EyebrowText('TIMELINE'),
+                const SizedBox(height: 10),
                 Wrap(
-                  spacing: 10,
+                  spacing: 8,
                   runSpacing: 8,
                   children: [
                     OutlinedButton.icon(
                       onPressed: () => _pickDate(isStart: true),
-                      icon: const Icon(Icons.play_arrow_outlined, size: 17),
+                      icon: const Icon(Icons.play_arrow_outlined, size: 16),
                       label: Text(
                         _startsAt == null
                             ? 'Start date'
@@ -199,7 +212,7 @@ class _ProjectEditorDialogState extends ConsumerState<ProjectEditorDialog> {
                     ),
                     OutlinedButton.icon(
                       onPressed: () => _pickDate(isStart: false),
-                      icon: const Icon(Icons.event_outlined, size: 17),
+                      icon: const Icon(Icons.event_outlined, size: 16),
                       label: Text(
                         _dueAt == null
                             ? 'Deadline'
@@ -217,26 +230,70 @@ class _ProjectEditorDialogState extends ConsumerState<ProjectEditorDialog> {
                   ],
                 ),
               ],
-            ),
-          ),
+            );
+
+            if (twoColumn) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    flex: 6,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: primarySection,
+                    ),
+                  ),
+                  VerticalDivider(width: 1, color: p.border),
+                  Expanded(
+                    flex: 4,
+                    child: Container(
+                      color: p.background,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(24),
+                        child: propertiesSection,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  primarySection,
+                  const SizedBox(height: 24),
+                  Divider(height: 1, color: p.border),
+                  const SizedBox(height: 24),
+                  propertiesSection,
+                ],
+              ),
+            );
+          },
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          child: Text(
-            _saving
-                ? 'Saving…'
-                : isEditing
-                ? 'Save changes'
-                : 'Create project',
+      footer: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          OutlinedButton(
+            onPressed: _saving ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
           ),
-        ),
-      ],
+          const SizedBox(width: 10),
+          FilledButton(
+            onPressed: _saving ? null : _save,
+            child: Text(
+              _saving
+                  ? 'Saving…'
+                  : isEditing
+                  ? 'Save changes'
+                  : 'Create project',
+            ),
+          ),
+        ],
+      ),
     );
   }
 

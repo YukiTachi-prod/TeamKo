@@ -9,6 +9,15 @@ import '../data/supabase_config.dart';
 import 'flat_components.dart';
 import 'theme.dart';
 
+/// Opens settings in a left-sided sheet occupying at least 2/3 of the screen.
+Future<void> showSettingsSheet(BuildContext context) {
+  return showLeftSideSheet<void>(
+    context: context,
+    barrierLabel: 'Close settings',
+    builder: (_) => const SettingsPanel(),
+  );
+}
+
 class SettingsPanel extends ConsumerStatefulWidget {
   const SettingsPanel({super.key});
 
@@ -26,44 +35,32 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     final configAsync = ref.watch(supabaseConfigProvider);
     final config = configAsync.asData?.value;
     final selectedAccent =
-        appearance.customAccent ?? TaskspaceTheme.accentPresets.first;
+        appearance.customAccent ?? TaskspaceTheme.accentOptions.first.lightColor;
 
-    return SafeArea(
-      child: Column(
+    return LeftSheetScaffold(
+      eyebrow: 'PREFERENCES',
+      title: 'Settings',
+      subtitle: 'Configure appearance, workspace sync account, and local data.',
+      body: ListView(
+        padding: const EdgeInsets.all(24),
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Settings',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Close settings',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: p.border),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 FlatCard(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      const EyebrowText('APPEARANCE'),
+                      const SizedBox(height: 6),
                       Text(
-                        'Appearance',
+                        'Theme & Accent',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
                       SegmentedButton<ThemeMode>(
                         showSelectedIcon: false,
                         selected: {appearance.themeMode},
@@ -85,9 +82,9 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 20),
                       Text(
-                        'Accent color',
+                        'Brand accent',
                         style: Theme.of(context).textTheme.labelMedium,
                       ),
                       const SizedBox(height: 10),
@@ -95,45 +92,73 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                         spacing: 10,
                         runSpacing: 10,
                         children: [
-                          for (
-                            var i = 0;
-                            i < TaskspaceTheme.accentPresets.length;
-                            i++
-                          )
+                          for (final option in TaskspaceTheme.accentOptions)
                             Builder(
                               builder: (context) {
-                                final swatch = TaskspaceTheme.accentPresets[i];
                                 final isSelected =
                                     selectedAccent.toARGB32() ==
-                                    swatch.toARGB32();
-                                return GestureDetector(
+                                    option.lightColor.toARGB32();
+                                final previewColor = p.isDark
+                                    ? option.darkColor
+                                    : option.lightColor;
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(
+                                    TaskspaceTheme.controlRadius,
+                                  ),
                                   onTap: () => ref
                                       .read(appearanceProvider.notifier)
-                                      .setAccent(i == 0 ? null : swatch),
+                                      .setAccent(
+                                        option.isDefault
+                                            ? null
+                                            : option.lightColor,
+                                      ),
                                   child: Container(
-                                    width: 32,
-                                    height: 32,
-                                    decoration: BoxDecoration(
-                                      color: swatch,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: isSelected
-                                          ? Border.all(
-                                              color: p.textPrimary,
-                                              width: 2,
-                                            )
-                                          : null,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 9,
                                     ),
-                                    alignment: Alignment.center,
-                                    child: isSelected
-                                        ? Icon(
-                                            Icons.check_rounded,
-                                            size: 16,
-                                            color:
-                                                TaskspaceTheme.contrastForeground(
-                                                  swatch,
-                                                ),
-                                          )
-                                        : null,
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? p.subtleSurface
+                                          : p.surface,
+                                      borderRadius: BorderRadius.circular(
+                                        TaskspaceTheme.controlRadius,
+                                      ),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? p.textPrimary
+                                            : p.border,
+                                        width: isSelected ? 1.5 : 1,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 14,
+                                          height: 14,
+                                          decoration: BoxDecoration(
+                                            color: previewColor,
+                                            borderRadius: BorderRadius.circular(
+                                              3,
+                                            ),
+                                            border: Border.all(color: p.border),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          option.name,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelLarge
+                                              ?.copyWith(
+                                                color: isSelected
+                                                    ? p.textPrimary
+                                                    : p.textSecondary,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 );
                               },
@@ -143,15 +168,17 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
                 _buildAccountCard(context, p, config),
                 if (!kIsWeb) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
                   FlatCard(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(20),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        const EyebrowText('STORAGE'),
+                        const SizedBox(height: 6),
                         Text(
                           'Local data',
                           style: Theme.of(context).textTheme.titleMedium,
@@ -161,16 +188,20 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                           'Remove local workspaces, projects, tasks, and cached data from this device.',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 14),
                         Align(
                           alignment: Alignment.centerLeft,
                           child: OutlinedButton.icon(
                             onPressed: _busy ? null : _confirmDeleteData,
-                            icon: const Icon(Icons.delete_outline_rounded),
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 17,
+                            ),
                             label: const Text('Delete data'),
                             style: OutlinedButton.styleFrom(
-                              foregroundColor: p.negative,
-                              side: BorderSide(color: p.tint(p.negative)),
+                              foregroundColor: p.errorTone.foreground,
+                              backgroundColor: p.errorTone.background,
+                              side: BorderSide(color: p.errorTone.border),
                             ),
                           ),
                         ),
@@ -195,22 +226,21 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     final isOffline = config?.isOfflineMode ?? false;
 
     return FlatCard(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Account', style: Theme.of(context).textTheme.titleMedium),
+          const EyebrowText('ACCOUNT'),
+          const SizedBox(height: 6),
+          Text('Workspace sync', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
           if (session != null) ...[
             Text(
               'Signed in as ${session.displayName}${session.email.isNotEmpty ? ' (${session.email})' : ''}.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            const SizedBox(height: 14),
-            Text(
-              'Your Member UUID',
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
+            const SizedBox(height: 16),
+            const EyebrowText('MEMBER UUID'),
             const SizedBox(height: 4),
             Text(
               'Share this UUID so teammates can add you to an online workspace.',
@@ -231,8 +261,9 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                   Expanded(
                     child: SelectableText(
                       session.userId,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontFamily: 'monospace',
+                      style: TaskspaceTheme.monoStyle(
+                        context,
+                        fontSize: 12.5,
                         color: p.textPrimary,
                       ),
                     ),
@@ -250,19 +281,19 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
                     },
                     icon: Icon(
                       Icons.copy_rounded,
-                      size: 18,
+                      size: 16,
                       color: p.textSecondary,
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton.icon(
                 onPressed: _busy ? null : () => _signOut(session),
-                icon: const Icon(Icons.logout_rounded, size: 17),
+                icon: const Icon(Icons.logout_rounded, size: 16),
                 label: Text(_busy ? 'Signing out…' : 'Sign out'),
               ),
             ),
@@ -271,12 +302,12 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
               'Using Offline mode. Sign in to sync your workspaces across devices.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton.icon(
                 onPressed: _busy ? null : _exitOfflineMode,
-                icon: const Icon(Icons.login_rounded, size: 17),
+                icon: const Icon(Icons.login_rounded, size: 16),
                 label: const Text('Exit offline mode'),
               ),
             ),
@@ -294,6 +325,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     ref.invalidate(supabaseConfigProvider);
     if (mounted) {
       setState(() => _busy = false);
+      Navigator.of(context).maybePop();
     }
   }
 
@@ -303,6 +335,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     ref.invalidate(supabaseConfigProvider);
     if (mounted) {
       setState(() => _busy = false);
+      Navigator.of(context).maybePop();
     }
   }
 
@@ -315,15 +348,16 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
           'This permanently removes your local workspaces, projects, tasks, and comments from this device.',
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(false),
             child: const Text('Cancel'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
             style: FilledButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.onError,
-              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Colors.white,
+              backgroundColor: context.palette.negative,
+              side: BorderSide(color: context.palette.negative),
             ),
             child: const Text('Delete data'),
           ),
@@ -345,6 +379,7 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Local data deleted.')));
+      Navigator.of(context).maybePop();
     }
   }
 }

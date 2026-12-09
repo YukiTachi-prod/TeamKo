@@ -19,11 +19,13 @@ class DashboardPage extends ConsumerWidget {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1120),
+            constraints: const BoxConstraints(
+              maxWidth: TaskspaceTheme.maxContainerWidth,
+            ),
             child: CustomScrollView(
               slivers: [
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
                   sliver: SliverList.list(
                     children: [
                       summary.when(
@@ -66,10 +68,9 @@ class DashboardPage extends ConsumerWidget {
       await showTaskDetailPanel(context, task.id);
       return;
     }
-    await showDialog<void>(
-      context: context,
-      builder: (_) =>
-          TaskEditorDialog(onSaved: () => invalidateWorkspaceData(ref)),
+    await showTaskEditorSheet(
+      context,
+      onSaved: () => invalidateWorkspaceData(ref),
     );
   }
 }
@@ -104,11 +105,8 @@ class _DashboardContent extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    summary.workspaceName,
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  const SizedBox(height: 4),
+                  EyebrowText(summary.workspaceName),
+                  const SizedBox(height: 6),
                   Text(
                     'Overview',
                     style: Theme.of(context).textTheme.headlineMedium,
@@ -118,111 +116,125 @@ class _DashboardContent extends StatelessWidget {
             ),
             FilledButton.icon(
               onPressed: onQuickNewTask,
-              icon: const Icon(Icons.add_rounded, size: 19),
+              icon: const Icon(Icons.add_rounded, size: 17),
               label: const Text('New task'),
             ),
           ],
         ),
-        const SizedBox(height: 18),
-        // Hero summary card (22px padding, 40px tabular metric)
+        const SizedBox(height: 20),
+        // Bento 1px hairline border grid per theme.md Section 4
         FlatCard(
-          padding: const EdgeInsets.all(22),
+          padding: EdgeInsets.zero,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Active tasks',
-                          style: Theme.of(context).textTheme.labelMedium,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const EyebrowText('ACTIVE TASKS'),
+                              const SizedBox(height: 8),
+                              Text(
+                                '${summary.activeTasks}',
+                                style: Theme.of(context).textTheme.displayLarge,
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '${summary.activeTasks}',
-                          style: Theme.of(context).textTheme.displayLarge,
+                        FlatPill(
+                          label: '$completionPercent% complete',
+                          tone: completionPercent == 100
+                              ? p.successTone
+                              : p.neutralTone,
                         ),
                       ],
                     ),
-                  ),
-                  FlatPill(
-                    label: '$completionPercent% complete',
-                    color: completionPercent == 100 ? p.positive : p.accent,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: summary.completionRate,
-                  minHeight: 8,
-                  color: p.accent,
-                  backgroundColor: p.subtleSurface,
+                    const SizedBox(height: 16),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: LinearProgressIndicator(
+                        value: summary.completionRate,
+                        minHeight: 5,
+                        color: p.accent,
+                        backgroundColor: p.subtleSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '${summary.completedTasks} of ${summary.totalTasks} tasks completed in this workspace',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                '${summary.completedTasks} of ${summary.totalTasks} tasks completed in this workspace',
-                style: Theme.of(context).textTheme.bodySmall,
+              Divider(height: 1, color: p.border),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final cells = [
+                    _MetricCell(
+                      label: 'COMPLETED',
+                      value: summary.completedTasks,
+                      icon: Icons.check_circle_outline_rounded,
+                      valueColor: p.textPrimary,
+                    ),
+                    _MetricCell(
+                      label: 'OVERDUE',
+                      value: summary.overdueTasks,
+                      icon: Icons.schedule_rounded,
+                      valueColor: summary.overdueTasks > 0
+                          ? p.negative
+                          : p.textPrimary,
+                    ),
+                    _MetricCell(
+                      label: 'ACTIVE PROJECTS',
+                      value: summary.activeProjects,
+                      icon: Icons.folder_outlined,
+                      valueColor: p.textPrimary,
+                    ),
+                  ];
+
+                  if (constraints.maxWidth >= 600) {
+                    return IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < cells.length; i++) ...[
+                            if (i > 0) VerticalDivider(width: 1, color: p.border),
+                            Expanded(child: cells[i]),
+                          ],
+                        ],
+                      ),
+                    );
+                  }
+                  return Column(
+                    children: [
+                      for (var i = 0; i < cells.length; i++) ...[
+                        if (i > 0) Divider(height: 1, color: p.border),
+                        cells[i],
+                      ],
+                    ],
+                  );
+                },
               ),
             ],
           ),
         ),
-        const SizedBox(height: 12),
-        // Paired semantic metric cards
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final cards = [
-              _MetricCard(
-                label: 'Completed',
-                value: summary.completedTasks,
-                icon: Icons.check_circle_outline_rounded,
-                color: p.positive,
-              ),
-              _MetricCard(
-                label: 'Overdue',
-                value: summary.overdueTasks,
-                icon: Icons.schedule_rounded,
-                color: summary.overdueTasks > 0 ? p.negative : p.textSecondary,
-              ),
-              _MetricCard(
-                label: 'Active projects',
-                value: summary.activeProjects,
-                icon: Icons.folder_outlined,
-                color: p.info,
-              ),
-            ];
-
-            if (constraints.maxWidth >= 640) {
-              return Row(
-                children: [
-                  for (var i = 0; i < cards.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 12),
-                    Expanded(child: cards[i]),
-                  ],
-                ],
-              );
-            }
-            return Column(
-              children: [
-                for (var i = 0; i < cards.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 10),
-                  cards[i],
-                ],
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 20),
         LayoutBuilder(
           builder: (context, constraints) {
             final sideBySide = constraints.maxWidth >= 780;
             final upcoming = _TaskSectionCard(
+              eyebrow: 'SCHEDULE',
               title: 'Upcoming deadlines',
               emptyMessage: 'No upcoming deadlines right now.',
               tasks: summary.upcomingTasks,
@@ -232,6 +244,7 @@ class _DashboardContent extends StatelessWidget {
               showDueDate: true,
             );
             final recent = _TaskSectionCard(
+              eyebrow: 'ACTIVITY',
               title: 'Recently updated',
               emptyMessage: 'Tasks you create or edit will appear here.',
               tasks: summary.recentlyUpdatedTasks,
@@ -246,7 +259,7 @@ class _DashboardContent extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(child: upcoming),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 16),
                   Expanded(child: recent),
                 ],
               );
@@ -254,7 +267,7 @@ class _DashboardContent extends StatelessWidget {
             return Column(
               children: [
                 upcoming,
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
                 recent,
               ],
             );
@@ -265,42 +278,45 @@ class _DashboardContent extends StatelessWidget {
   }
 }
 
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
+class _MetricCell extends StatelessWidget {
+  const _MetricCell({
     required this.label,
     required this.value,
     required this.icon,
-    required this.color,
+    required this.valueColor,
   });
 
   final String label;
   final int value;
   final IconData icon;
-  final Color color;
+  final Color valueColor;
 
   @override
   Widget build(BuildContext context) {
-    return FlatCard(
-      padding: const EdgeInsets.all(16),
+    final p = context.palette;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       child: Row(
         children: [
-          FlatIconBadge(icon: icon, color: color),
-          const SizedBox(width: 14),
+          FlatIconBadge(icon: icon, compact: true),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: Theme.of(context).textTheme.labelMedium),
-                const SizedBox(height: 2),
+                EyebrowText(label),
+                const SizedBox(height: 4),
                 Text(
                   '$value',
                   style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    color: valueColor,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
             ),
           ),
+          Icon(Icons.arrow_outward_rounded, size: 14, color: p.borderStrong),
         ],
       ),
     );
@@ -309,6 +325,7 @@ class _MetricCard extends StatelessWidget {
 
 class _TaskSectionCard extends StatelessWidget {
   const _TaskSectionCard({
+    required this.eyebrow,
     required this.title,
     required this.emptyMessage,
     required this.tasks,
@@ -318,6 +335,7 @@ class _TaskSectionCard extends StatelessWidget {
     required this.showDueDate,
   });
 
+  final String eyebrow;
   final String title;
   final String emptyMessage;
   final List<TaskRecord> tasks;
@@ -332,15 +350,18 @@ class _TaskSectionCard extends StatelessWidget {
     final localizations = MaterialLocalizations.of(context);
 
     return FlatCard(
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          FlatSectionHeader(title: title),
-          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+            child: FlatSectionHeader(eyebrow: eyebrow, title: title),
+          ),
+          Divider(height: 1, color: p.border),
           if (tasks.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
+              padding: const EdgeInsets.all(20),
               child: Text(
                 emptyMessage,
                 style: Theme.of(context).textTheme.bodySmall,
@@ -350,10 +371,12 @@ class _TaskSectionCard extends StatelessWidget {
             for (var i = 0; i < tasks.length; i++) ...[
               if (i > 0) Divider(height: 1, color: p.border),
               InkWell(
-                borderRadius: BorderRadius.circular(10),
                 onTap: () => onOpenTask(tasks[i]),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 8, 4, 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
                   child: Row(
                     children: [
                       IconButton(
@@ -370,13 +393,13 @@ class _TaskSectionCard extends StatelessWidget {
                               : tasks[i].status == 'in_progress'
                               ? Icons.play_circle_outline_rounded
                               : Icons.radio_button_unchecked_rounded,
-                          size: 20,
+                          size: 19,
                           color: tasks[i].status == 'completed'
-                              ? p.accent
-                              : p.textSecondary,
+                              ? p.positive
+                              : p.textMuted,
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -411,12 +434,14 @@ class _TaskSectionCard extends StatelessWidget {
                       if (showDueDate && tasks[i].dueAt != null)
                         FlatPill(
                           label: localizations.formatShortDate(tasks[i].dueAt!),
-                          color: tasks[i].isOverdue ? p.negative : p.info,
+                          tone: tasks[i].isOverdue
+                              ? p.errorTone
+                              : p.neutralTone,
                         )
                       else
                         FlatPill(
                           label: priorityLabel(tasks[i].priority),
-                          color: priorityColor(p, tasks[i].priority),
+                          tone: priorityTone(p, tasks[i].priority),
                         ),
                     ],
                   ),

@@ -18,6 +18,10 @@ void main() {
   test('signUp persists Supabase auth.users.id UUID when session returned', () async {
     final client = MockClient((request) async {
       expect(request.url.path, '/auth/v1/signup');
+      expect(
+        request.url.queryParameters['redirect_to'],
+        'https://teamko.vercel.app/',
+      );
       expect(request.headers['apikey'], testKey);
       return http.Response(
         jsonEncode({
@@ -55,6 +59,11 @@ void main() {
 
   test('signUp requiring email confirmation does not fabricate a local UUID', () async {
     final client = MockClient((request) async {
+      expect(request.url.path, '/auth/v1/signup');
+      expect(
+        request.url.queryParameters['redirect_to'],
+        'https://teamko.vercel.app/',
+      );
       return http.Response(
         jsonEncode({
           'id': supabaseUserId,

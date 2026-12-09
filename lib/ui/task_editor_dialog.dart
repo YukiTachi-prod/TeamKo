@@ -2,6 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/local_database.dart';
+import 'flat_components.dart';
+import 'theme.dart';
+
+/// Opens the task editor in a left-sided sheet occupying at least 2/3 of the screen.
+Future<void> showTaskEditorSheet(
+  BuildContext context, {
+  TaskRecord? task,
+  String? initialProjectId,
+  String? initialStatus,
+  DateTime? initialDueAt,
+  required VoidCallback onSaved,
+}) {
+  return showLeftSideSheet<void>(
+    context: context,
+    barrierLabel: task == null ? 'Close new task form' : 'Close edit task form',
+    builder: (_) => TaskEditorDialog(
+      task: task,
+      initialProjectId: initialProjectId,
+      initialStatus: initialStatus,
+      initialDueAt: initialDueAt,
+      onSaved: onSaved,
+    ),
+  );
+}
 
 class TaskEditorDialog extends ConsumerStatefulWidget {
   const TaskEditorDialog({
@@ -31,6 +55,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
   late final _descriptionController = TextEditingController(
     text: widget.task?.description ?? '',
   );
+  final _newTagController = TextEditingController();
   late String _status = widget.task?.status ?? widget.initialStatus ?? 'todo';
   late String _priority = widget.task?.priority ?? 'normal';
   String? _projectId;
@@ -38,6 +63,8 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
   Set<String>? _selectedAssigneeIds;
   late Set<String> _selectedTagIds;
   bool _saving = false;
+  bool _addingTag = false;
+  bool _showInlineTagForm = false;
 
   @override
   void initState() {
@@ -56,19 +83,20 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
   void dispose() {
     _titleController.dispose();
     _descriptionController.dispose();
+    _newTagController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final isEditing = widget.task != null;
     final projectsAsync = ref.watch(projectsProvider(false));
     final membersAsync = ref.watch(membersProvider);
     final tagsAsync = ref.watch(tagsProvider);
-    final colors = Theme.of(context).colorScheme;
 
     final projects = projectsAsync.asData?.value ?? const <ProjectRecord>[];
-    final validProjectId = projects.any((p) => p.id == _projectId)
+    final validProjectId = projects.any((pr) => pr.id == _projectId)
         ? _projectId
         : null;
     final members = membersAsync.asData?.value ?? const <MemberRecord>[];
@@ -77,17 +105,22 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
         _selectedAssigneeIds ??
         (members.isNotEmpty ? {members.first.userId} : <String>{});
 
-    return AlertDialog(
-      title: Text(isEditing ? 'Edit task' : 'New task'),
-      content: SizedBox(
-        width: 490,
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+    return LeftSheetScaffold(
+      eyebrow: isEditing ? 'TASK EDITOR' : 'NEW TASK',
+      title: isEditing ? 'Edit task' : 'Create task',
+      subtitle: isEditing
+          ? 'Update task details, assignments, schedule, and tags.'
+          : 'Define scope, assign teammates, and set a target deadline.',
+      body: Form(
+        key: _formKey,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final twoColumn = constraints.maxWidth >= 680;
+            final primaryFields = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const EyebrowText('DETAILS'),
+                const SizedBox(height: 12),
                 TextFormField(
                   controller: _titleController,
                   autofocus: !isEditing,
@@ -104,62 +137,129 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                   },
                   onFieldSubmitted: (_) => _save(selectedAssignees),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 TextFormField(
                   controller: _descriptionController,
-                  maxLines: 3,
+                  maxLines: 6,
+                  minLines: 4,
                   decoration: const InputDecoration(
                     labelText: 'Description',
+                    hintText: 'Context, deliverables, or acceptance notes…',
                     alignLabelWithHint: true,
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 22),
                 Row(
                   children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _status,
-                        decoration: const InputDecoration(
-                          labelText: 'Status',
-                        ),
-                        items: kTaskStatuses
-                            .map(
-                              (s) => DropdownMenuItem(
-                                value: s,
-                                child: Text(taskStatusLabel(s)),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (value) => setState(() => _status = value!),
+                    const EyebrowText('TAGS'),
+                    const Spacer(),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _priority,
-                        decoration: const InputDecoration(
-                          labelText: 'Priority',
-                        ),
-                        items: kPriorities
-                            .map(
-                              (p) => DropdownMenuItem(
-                                value: p,
-                                child: Text(priorityLabel(p)),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (value) =>
-                            setState(() => _priority = value!),
+                      onPressed: () => setState(
+                        () => _showInlineTagForm = !_showInlineTagForm,
                       ),
+                      icon: Icon(
+                        _showInlineTagForm
+                            ? Icons.close_rounded
+                            : Icons.add_rounded,
+                        size: 15,
+                      ),
+                      label: Text(_showInlineTagForm ? 'Close' : 'New tag'),
                     ),
                   ],
+                ),
+                if (_showInlineTagForm) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _newTagController,
+                          enabled: !_addingTag,
+                          maxLength: 40,
+                          decoration: const InputDecoration(
+                            hintText: 'e.g. research, chapter-1, review',
+                            counterText: '',
+                          ),
+                          onSubmitted: (_) => _createInlineTag(),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: _addingTag ? null : _createInlineTag,
+                        child: Text(_addingTag ? 'Adding…' : 'Add tag'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 10),
+                if (tags.isNotEmpty)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: tags.map((tag) {
+                      final isSelected = _selectedTagIds.contains(tag.id);
+                      return FilterChip(
+                        selected: isSelected,
+                        label: Text('#${tag.name}'),
+                        onSelected: (selected) {
+                          setState(() {
+                            if (selected) {
+                              _selectedTagIds.add(tag.id);
+                            } else {
+                              _selectedTagIds.remove(tag.id);
+                            }
+                          });
+                        },
+                      );
+                    }).toList(),
+                  )
+                else
+                  Text(
+                    'No tags yet. Create one to categorize tasks.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
+            );
+
+            final metaFields = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const EyebrowText('PROPERTIES'),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _status,
+                  decoration: const InputDecoration(labelText: 'Status'),
+                  items: kTaskStatuses
+                      .map(
+                        (s) => DropdownMenuItem(
+                          value: s,
+                          child: Text(taskStatusLabel(s)),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) => setState(() => _status = value!),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _priority,
+                  decoration: const InputDecoration(labelText: 'Priority'),
+                  items: kPriorities
+                      .map(
+                        (pr) => DropdownMenuItem(
+                          value: pr,
+                          child: Text(priorityLabel(pr)),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) => setState(() => _priority = value!),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String?>(
                   initialValue: validProjectId,
-                  decoration: const InputDecoration(
-                    labelText: 'Project',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Project'),
                   items: [
                     const DropdownMenuItem<String?>(
                       value: null,
@@ -177,18 +277,37 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                   ],
                   onChanged: (value) => setState(() => _projectId = value),
                 ),
-                if (members.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Text(
-                    'Assignees',
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
+                const SizedBox(height: 18),
+                const EyebrowText('SCHEDULE'),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _selectDueDate,
+                      icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                      label: Text(
+                        _dueAt == null
+                            ? 'Set due date'
+                            : 'Due ${MaterialLocalizations.of(context).formatMediumDate(_dueAt!)}',
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
+                    if (_dueAt != null)
+                      TextButton(
+                        onPressed: () => setState(() => _dueAt = null),
+                        child: const Text('Clear date'),
+                      ),
+                  ],
+                ),
+                if (members.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  const EyebrowText('ASSIGNEES'),
+                  const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
-                    runSpacing: 6,
+                    runSpacing: 8,
                     children: members.map((member) {
                       final isSelected = selectedAssignees.contains(
                         member.userId,
@@ -211,137 +330,96 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                     }).toList(),
                   ),
                 ],
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Text(
-                      'Tags',
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: _createTag,
-                      icon: const Icon(Icons.add_rounded, size: 16),
-                      label: const Text('New tag'),
-                    ),
-                  ],
-                ),
-                if (tags.isNotEmpty)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: tags.map((tag) {
-                      final isSelected = _selectedTagIds.contains(tag.id);
-                      return FilterChip(
-                        selected: isSelected,
-                        label: Text('#${tag.name}'),
-                        onSelected: (selected) {
-                          setState(() {
-                            if (selected) {
-                              _selectedTagIds.add(tag.id);
-                            } else {
-                              _selectedTagIds.remove(tag.id);
-                            }
-                          });
-                        },
-                      );
-                    }).toList(),
-                  )
-                else
-                  Text(
-                    'No tags yet.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                const SizedBox(height: 14),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: _selectDueDate,
-                    icon: const Icon(Icons.calendar_today_outlined, size: 17),
-                    label: Text(
-                      _dueAt == null
-                          ? 'Set due date'
-                          : 'Due ${MaterialLocalizations.of(context).formatMediumDate(_dueAt!)}',
-                    ),
-                  ),
-                ),
               ],
-            ),
-          ),
+            );
+
+            if (twoColumn) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    flex: 6,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: primaryFields,
+                    ),
+                  ),
+                  VerticalDivider(width: 1, color: p.border),
+                  Expanded(
+                    flex: 4,
+                    child: Container(
+                      color: p.background,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(24),
+                        child: metaFields,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  primaryFields,
+                  const SizedBox(height: 24),
+                  Divider(height: 1, color: p.border),
+                  const SizedBox(height: 24),
+                  metaFields,
+                ],
+              ),
+            );
+          },
         ),
       ),
-      actions: [
-        if (_dueAt != null)
-          TextButton(
-            onPressed: () => setState(() => _dueAt = null),
-            child: const Text('Clear date'),
-          ),
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : () => _save(selectedAssignees),
-          child: Text(
-            _saving
-                ? 'Saving…'
-                : isEditing
-                ? 'Save changes'
-                : 'Create task',
-          ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _createTag() async {
-    final controller = TextEditingController();
-    final name = await showDialog<String?>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('New tag'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 40,
-          decoration: const InputDecoration(
-            labelText: 'Tag name',
-            hintText: 'e.g. research, chapter-1, review',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (v) => Navigator.of(context).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
+      footer: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          OutlinedButton(
+            onPressed: _saving ? null : () => Navigator.of(context).pop(),
             child: const Text('Cancel'),
           ),
+          const SizedBox(width: 10),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Add'),
+            onPressed: _saving ? null : () => _save(selectedAssignees),
+            child: Text(
+              _saving
+                  ? 'Saving…'
+                  : isEditing
+                  ? 'Save changes'
+                  : 'Create task',
+            ),
           ),
         ],
       ),
     );
-    controller.dispose();
-    if (name == null || name.trim().isEmpty) return;
-    final workspace = await ref.read(currentWorkspaceProvider.future);
-    final existingCount = (ref.read(tagsProvider).asData?.value ?? const [])
-        .length;
-    final color = kTagColorHexes[existingCount % kTagColorHexes.length];
-    final created = await ref
-        .read(localDatabaseProvider)
-        .createTag(workspaceId: workspace.id, name: name, color: color);
-    ref.invalidate(tagsProvider);
-    if (mounted) {
-      setState(() => _selectedTagIds.add(created.id));
+  }
+
+  Future<void> _createInlineTag() async {
+    final name = _newTagController.text.trim();
+    if (name.isEmpty) return;
+    setState(() => _addingTag = true);
+    try {
+      final workspace = await ref.read(currentWorkspaceProvider.future);
+      final existingCount = (ref.read(tagsProvider).asData?.value ?? const [])
+          .length;
+      final color = kTagColorHexes[existingCount % kTagColorHexes.length];
+      final created = await ref
+          .read(localDatabaseProvider)
+          .createTag(workspaceId: workspace.id, name: name, color: color);
+      ref.invalidate(tagsProvider);
+      if (mounted) {
+        setState(() {
+          _selectedTagIds.add(created.id);
+          _newTagController.clear();
+          _showInlineTagForm = false;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _addingTag = false);
     }
   }
 

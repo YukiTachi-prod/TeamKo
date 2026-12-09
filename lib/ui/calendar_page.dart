@@ -42,13 +42,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   ];
 
   static const _weekdayLabels = [
-    'Mon',
-    'Tue',
-    'Wed',
-    'Thu',
-    'Fri',
-    'Sat',
-    'Sun',
+    'MON',
+    'TUE',
+    'WED',
+    'THU',
+    'FRI',
+    'SAT',
+    'SUN',
   ];
 
   void _stepPeriod(int delta) {
@@ -115,7 +115,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final tasksAsync = ref.watch(
       taskQueryProvider(const TaskQuery(assignedToMe: false)),
     );
-    final colors = Theme.of(context).colorScheme;
     final days = _visibleDays();
     final today = _stripTime(DateTime.now());
 
@@ -123,9 +122,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1280),
+            constraints: const BoxConstraints(
+              maxWidth: TaskspaceTheme.maxContainerWidth,
+            ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 26, 28, 20),
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -138,27 +139,28 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          const EyebrowText('SCHEDULE'),
+                          const SizedBox(height: 6),
                           Text(
                             'Calendar',
                             style: Theme.of(context).textTheme.headlineMedium,
                           ),
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 4),
                           Text(
-                            'Track deadlines, create tasks on any date, or drag tasks to reschedule.',
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: colors.onSurfaceVariant),
+                            'Track deadlines, double-click any date to add a task, or drag to reschedule.',
+                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
                       ),
                       FilledButton.icon(
                         onPressed: () =>
                             _createTaskOnDate(context, _selectedDate),
-                        icon: const Icon(Icons.add_rounded),
+                        icon: const Icon(Icons.add_rounded, size: 17),
                         label: const Text('New task'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
                   Wrap(
                     spacing: 10,
                     runSpacing: 8,
@@ -189,14 +191,14 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                             ? 'Previous month'
                             : 'Previous week',
                         onPressed: () => _stepPeriod(-1),
-                        icon: const Icon(Icons.chevron_left_rounded),
+                        icon: const Icon(Icons.chevron_left_rounded, size: 20),
                       ),
                       IconButton(
                         tooltip: _span == CalendarSpan.month
                             ? 'Next month'
                             : 'Next week',
                         onPressed: () => _stepPeriod(1),
-                        icon: const Icon(Icons.chevron_right_rounded),
+                        icon: const Icon(Icons.chevron_right_rounded, size: 20),
                       ),
                       Text(
                         _periodLabel(),
@@ -204,7 +206,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                   Expanded(
                     child: tasksAsync.when(
                       loading: () =>
@@ -269,7 +271,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                                 children: [
                                   Expanded(flex: 7, child: calendarGrid),
                                   const SizedBox(width: 16),
-                                  SizedBox(width: 310, child: agenda),
+                                  SizedBox(width: 320, child: agenda),
                                 ],
                               );
                             }
@@ -277,7 +279,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                             return Column(
                               children: [
                                 Expanded(flex: 6, child: calendarGrid),
-                                const SizedBox(height: 12),
+                                const SizedBox(height: 14),
                                 Expanded(flex: 4, child: agenda),
                               ],
                             );
@@ -296,12 +298,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   }
 
   Future<void> _createTaskOnDate(BuildContext context, DateTime date) async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => TaskEditorDialog(
-        initialDueAt: date,
-        onSaved: () => invalidateWorkspaceData(ref),
-      ),
+    await showTaskEditorSheet(
+      context,
+      initialDueAt: date,
+      onSaved: () => invalidateWorkspaceData(ref),
     );
   }
 
@@ -363,32 +363,24 @@ class _CalendarGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final p = context.palette;
     final rowCount = span == CalendarSpan.week ? 1 : (days.length ~/ 7);
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    return FlatCard(
+      padding: EdgeInsets.zero,
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(vertical: 8),
+            padding: const EdgeInsets.symmetric(vertical: 10),
             decoration: BoxDecoration(
-              color: colors.surfaceContainerLow,
-              border: Border(
-                bottom: BorderSide(color: Theme.of(context).dividerColor),
-              ),
+              color: p.subtleSurface,
+              border: Border(bottom: BorderSide(color: p.border)),
             ),
             child: Row(
               children: [
                 for (final label in weekdayLabels)
                   Expanded(
-                    child: Center(
-                      child: Text(
-                        label,
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(color: colors.onSurfaceVariant),
-                      ),
-                    ),
+                    child: Center(child: EyebrowText(label)),
                   ),
               ],
             ),
@@ -468,7 +460,7 @@ class _DayCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final p = context.palette;
     final maxVisible = showAllTasks ? tasks.length : 3;
     final visible = tasks.take(maxVisible).toList(growable: false);
     final overflow = tasks.length - visible.length;
@@ -481,20 +473,18 @@ class _DayCell extends StatelessWidget {
           onTap: onTap,
           onDoubleTap: onDoubleTap,
           child: Container(
-            padding: const EdgeInsets.all(5),
+            padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
               color: isDragOver
-                  ? colors.primary.withValues(alpha: 0.12)
+                  ? p.tint(p.accent)
                   : isSelected
-                  ? colors.primary.withValues(alpha: 0.06)
+                  ? p.subtleSurface.withValues(alpha: 0.75)
                   : !isCurrentMonth
-                  ? colors.surfaceContainerLow.withValues(alpha: 0.5)
-                  : null,
+                  ? p.background
+                  : p.surface,
               border: Border.all(
-                color: isDragOver || isSelected
-                    ? colors.primary.withValues(alpha: 0.65)
-                    : Theme.of(context).dividerColor.withValues(alpha: 0.5),
-                width: isDragOver || isSelected ? 1.2 : 0.5,
+                color: isDragOver || isSelected ? p.textPrimary : p.border,
+                width: isDragOver || isSelected ? 1 : 0.5,
               ),
             ),
             child: Column(
@@ -509,27 +499,31 @@ class _DayCell extends StatelessWidget {
                       ),
                       decoration: isToday
                           ? BoxDecoration(
-                              color: colors.primary,
-                              borderRadius: BorderRadius.circular(10),
+                              color: p.accent,
+                              borderRadius: BorderRadius.circular(
+                                TaskspaceTheme.badgeRadius,
+                              ),
                             )
                           : null,
                       child: Text(
                         '${date.day}',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        style: TaskspaceTheme.monoStyle(
+                          context,
+                          fontSize: 11.5,
                           fontWeight: isToday || isSelected
-                              ? FontWeight.w700
+                              ? FontWeight.w600
                               : FontWeight.w500,
                           color: isToday
-                              ? colors.onPrimary
+                              ? p.accentForeground
                               : isCurrentMonth
-                              ? colors.onSurface
-                              : colors.onSurfaceVariant.withValues(alpha: 0.6),
+                              ? p.textPrimary
+                              : p.textMuted.withValues(alpha: 0.55),
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 4),
                 Expanded(
                   child: SingleChildScrollView(
                     child: Column(
@@ -541,8 +535,10 @@ class _DayCell extends StatelessWidget {
                             child: Draggable<TaskRecord>(
                               data: task,
                               feedback: Material(
-                                elevation: 4,
-                                borderRadius: BorderRadius.circular(6),
+                                elevation: 2,
+                                borderRadius: BorderRadius.circular(
+                                  TaskspaceTheme.badgeRadius,
+                                ),
                                 child: SizedBox(
                                   width: 150,
                                   child: _CalendarTaskChip(
@@ -567,11 +563,11 @@ class _DayCell extends StatelessWidget {
                         if (overflow > 0)
                           Text(
                             '+$overflow more',
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                  fontSize: 10,
-                                ),
+                            style: TaskspaceTheme.monoStyle(
+                              context,
+                              fontSize: 10,
+                              color: p.textMuted,
+                            ),
                           ),
                       ],
                     ),
@@ -596,21 +592,20 @@ class _CalendarTaskChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final completed = task.status == 'completed';
-    final semanticColor = task.isOverdue
-        ? p.negative
+    final tone = task.isOverdue
+        ? p.errorTone
         : completed
-        ? p.positive
-        : p.accent;
-    final bgColor = p.tint(semanticColor);
-    final fgColor = semanticColor;
+        ? p.successTone
+        : p.neutralTone;
 
     return GestureDetector(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(7),
+          color: tone.background,
+          borderRadius: BorderRadius.circular(TaskspaceTheme.badgeRadius),
+          border: Border.all(color: tone.border, width: 1),
         ),
         child: Text(
           task.title,
@@ -618,8 +613,8 @@ class _CalendarTaskChip extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.labelSmall?.copyWith(
             fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: fgColor,
+            fontWeight: FontWeight.w500,
+            color: tone.foreground,
             decoration: completed ? TextDecoration.lineThrough : null,
           ),
         ),
@@ -651,132 +646,144 @@ class _SelectedDayAgenda extends StatelessWidget {
     final dateLabel = MaterialLocalizations.of(context).formatMediumDate(date);
 
     return FlatCard(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              FlatIconBadge(
-                icon: Icons.calendar_today_outlined,
-                compact: true,
-                color: p.accent,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      dateLabel,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(
-                      '${tasks.length} ${tasks.length == 1 ? 'task' : 'tasks'} due',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 12, 14),
+            child: Row(
+              children: [
+                const FlatIconBadge(
+                  icon: Icons.calendar_today_outlined,
+                  compact: true,
                 ),
-              ),
-              IconButton.filledTonal(
-                tooltip: 'Add task on $dateLabel',
-                onPressed: onCreateTask,
-                icon: const Icon(Icons.add_rounded, size: 19),
-              ),
-            ],
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        dateLabel,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(
+                        '${tasks.length} ${tasks.length == 1 ? 'task' : 'tasks'} due',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(34, 34),
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: onCreateTask,
+                  child: const Icon(Icons.add_rounded, size: 17),
+                ),
+              ],
+            ),
           ),
-          const Divider(height: 20),
+          Divider(height: 1, color: p.border),
           Expanded(
             child: tasks.isEmpty
                 ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'No tasks due on this day.',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton.icon(
-                          onPressed: onCreateTask,
-                          icon: const Icon(Icons.add_rounded, size: 17),
-                          label: const Text('Schedule a task'),
-                        ),
-                      ],
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'No tasks due on this day.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: onCreateTask,
+                            icon: const Icon(Icons.add_rounded, size: 16),
+                            label: const Text('Schedule a task'),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 : ListView.separated(
                     itemCount: tasks.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    separatorBuilder: (_, _) =>
+                        Divider(height: 1, color: p.border),
                     itemBuilder: (context, index) {
                       final task = tasks[index];
-                      return Container(
-                        decoration: BoxDecoration(
-                          color: p.subtleSurface,
-                          borderRadius: BorderRadius.circular(
-                            TaskspaceTheme.controlRadius,
-                          ),
-                        ),
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: const EdgeInsets.fromLTRB(
-                            14,
-                            4,
-                            12,
-                            4,
-                          ),
-                          horizontalTitleGap: 10,
-                          onTap: () => onOpenTask(task),
-                          leading: IconButton(
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            onPressed: () => onToggleComplete(task),
-                            icon: Icon(
-                              task.status == 'completed'
-                                  ? Icons.check_circle_rounded
-                                  : Icons.radio_button_unchecked_rounded,
-                              size: 20,
-                              color: task.status == 'completed'
-                                  ? p.positive
-                                  : p.textSecondary,
-                            ),
-                          ),
-                          title: Text(
-                            task.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w500,
-                              decoration: task.status == 'completed'
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                            ),
-                          ),
-                          subtitle: Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Wrap(
-                              spacing: 6,
-                              children: [
-                                FlatPill(
-                                  label: taskStatusLabel(task.status),
-                                  color: taskStatusColor(p, task.status),
+                      return InkWell(
+                        onTap: () => onOpenTask(task),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 10, 8, 10),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                onPressed: () => onToggleComplete(task),
+                                icon: Icon(
+                                  task.status == 'completed'
+                                      ? Icons.check_circle_rounded
+                                      : Icons.radio_button_unchecked_rounded,
+                                  size: 19,
+                                  color: task.status == 'completed'
+                                      ? p.positive
+                                      : p.textMuted,
                                 ),
-                                FlatPill(
-                                  label: priorityLabel(task.priority),
-                                  color: priorityColor(p, task.priority),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      task.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w500,
+                                            decoration:
+                                                task.status == 'completed'
+                                                ? TextDecoration.lineThrough
+                                                : null,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        FlatPill(
+                                          label: taskStatusLabel(task.status),
+                                          tone: taskStatusTone(p, task.status),
+                                        ),
+                                        FlatPill(
+                                          label: priorityLabel(task.priority),
+                                          tone: priorityTone(p, task.priority),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                          ),
-                          trailing: IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: 'Change deadline',
-                            onPressed: () => onPickNewDeadline(task),
-                            icon: Icon(
-                              Icons.event_repeat_outlined,
-                              size: 18,
-                              color: p.textSecondary,
-                            ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Change deadline',
+                                onPressed: () => onPickNewDeadline(task),
+                                icon: Icon(
+                                  Icons.event_repeat_outlined,
+                                  size: 17,
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       );

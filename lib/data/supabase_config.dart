@@ -17,6 +17,10 @@ const kSupabasePublicKey = String.fromEnvironment(
   'SUPABASE_PUBLIC_KEY',
   defaultValue: 'sb_publishable_P5Bw7cKrCi1p3L3U1kui7A_Jea-Tn6m',
 );
+const kEmailConfirmationRedirectUrl = String.fromEnvironment(
+  'EMAIL_CONFIRMATION_REDIRECT_URL',
+  defaultValue: 'https://teamko.vercel.app/',
+);
 
 const kSupabaseAuthUserIdKey = 'supabase_auth_user_id';
 const kSupabaseAuthEmailKey = 'supabase_auth_email';
@@ -108,15 +112,24 @@ class SupabaseAuthService {
     required String email,
     required String password,
     String? displayName,
+    String emailRedirectTo = kEmailConfirmationRedirectUrl,
   }) async {
     final cleanEmail = email.trim();
     final cleanName = (displayName ?? '').trim();
+    final cleanRedirect = emailRedirectTo.trim();
     final client = this.client ?? http.Client();
     final shouldClose = this.client == null;
     try {
+      final signupUri = Uri.parse(projectUrl.trim())
+          .resolve('/auth/v1/signup')
+          .replace(
+            queryParameters: cleanRedirect.isEmpty
+                ? null
+                : {'redirect_to': cleanRedirect},
+          );
       final response = await client
           .post(
-            Uri.parse(projectUrl.trim()).resolve('/auth/v1/signup'),
+            signupUri,
             headers: _headers(publicKey),
             body: jsonEncode({
               'email': cleanEmail,

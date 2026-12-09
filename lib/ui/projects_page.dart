@@ -25,9 +25,11 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1120),
+            constraints: const BoxConstraints(
+              maxWidth: TaskspaceTheme.maxContainerWidth,
+            ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -40,6 +42,8 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          const EyebrowText('WORKSPACE'),
+                          const SizedBox(height: 6),
                           Text(
                             'Projects',
                             style: Theme.of(context).textTheme.headlineMedium,
@@ -63,14 +67,14 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
                           const SizedBox(width: 10),
                           FilledButton.icon(
                             onPressed: () => _openEditor(context),
-                            icon: const Icon(Icons.add_rounded, size: 19),
+                            icon: const Icon(Icons.add_rounded, size: 17),
                             label: const Text('New project'),
                           ),
                         ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 20),
                   Expanded(
                     child: projectsAsync.when(
                       loading: () =>
@@ -103,15 +107,14 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
                               gridDelegate:
                                   SliverGridDelegateWithFixedCrossAxisCount(
                                     crossAxisCount: columns,
-                                    mainAxisSpacing: 12,
-                                    crossAxisSpacing: 12,
-                                    mainAxisExtent: 184,
+                                    mainAxisSpacing: 14,
+                                    crossAxisSpacing: 14,
+                                    mainAxisExtent: 196,
                                   ),
                               itemBuilder: (context, index) {
                                 final project = projects[index];
                                 return _ProjectCard(
                                   project: project,
-                                  accentIndex: index,
                                   onTap: () =>
                                       context.go('/projects/${project.id}'),
                                   onEdit: () => _openEditor(context, project),
@@ -139,12 +142,10 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
     BuildContext context, [
     ProjectRecord? project,
   ]) async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => ProjectEditorDialog(
-        project: project,
-        onSaved: () => invalidateWorkspaceData(ref),
-      ),
+    await showProjectEditorSheet(
+      context,
+      project: project,
+      onSaved: () => invalidateWorkspaceData(ref),
     );
   }
 
@@ -165,7 +166,7 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
           '“${project.name}” will be deleted. Its tasks will remain in your workspace without a project.',
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(false),
             child: const Text('Cancel'),
           ),
@@ -174,6 +175,7 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
             style: FilledButton.styleFrom(
               backgroundColor: context.palette.negative,
               foregroundColor: Colors.white,
+              side: BorderSide(color: context.palette.negative),
             ),
             child: const Text('Delete'),
           ),
@@ -189,7 +191,6 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
 class _ProjectCard extends StatelessWidget {
   const _ProjectCard({
     required this.project,
-    required this.accentIndex,
     required this.onTap,
     required this.onEdit,
     required this.onToggleArchive,
@@ -197,7 +198,6 @@ class _ProjectCard extends StatelessWidget {
   });
 
   final ProjectRecord project;
-  final int accentIndex;
   final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onToggleArchive;
@@ -207,23 +207,16 @@ class _ProjectCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final isArchived = project.status == 'archived';
-    final badgeColor = isArchived
-        ? p.textSecondary
-        : TaskspaceTheme.categoryColors[accentIndex %
-              TaskspaceTheme.categoryColors.length];
 
     return FlatCard(
       onTap: onTap,
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              FlatIconBadge(
-                icon: projectIconData(project.icon),
-                color: badgeColor,
-              ),
+              FlatIconBadge(icon: projectIconData(project.icon)),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
@@ -268,11 +261,11 @@ class _ProjectCard extends StatelessWidget {
             children: [
               FlatPill(
                 label: projectStatusLabel(project.status),
-                color: projectStatusColor(p, project.status),
+                tone: projectStatusTone(p, project.status),
               ),
               FlatPill(
                 label: priorityLabel(project.priority),
-                color: priorityColor(p, project.priority),
+                tone: priorityTone(p, project.priority),
               ),
               if (project.dueAt != null)
                 FlatPill(
@@ -281,25 +274,27 @@ class _ProjectCard extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
+                  borderRadius: BorderRadius.circular(2),
                   child: LinearProgressIndicator(
                     value: project.progress,
-                    minHeight: 6,
-                    color: badgeColor,
+                    minHeight: 4,
+                    color: isArchived ? p.textMuted : p.accent,
                     backgroundColor: p.subtleSurface,
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Text(
                 '${project.completedTasks}/${project.totalTasks}',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                style: TaskspaceTheme.monoStyle(
+                  context,
+                  fontSize: 11.5,
+                  color: p.textSecondary,
                 ),
               ),
             ],
@@ -317,31 +312,34 @@ class _EmptyProjects extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
     return Center(
-      child: FlatCard(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            FlatIconBadge(icon: Icons.folder_open_rounded, color: p.accent),
-            const SizedBox(height: 14),
-            Text(
-              'No projects yet',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Create a project to group related tasks and deadlines.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: onCreate,
-              icon: const Icon(Icons.add_rounded, size: 19),
-              label: const Text('New project'),
-            ),
-          ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: FlatCard(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const FlatIconBadge(icon: Icons.folder_open_rounded),
+              const SizedBox(height: 14),
+              Text(
+                'No projects yet',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Create a project to group related tasks and deadlines.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: onCreate,
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('New project'),
+              ),
+            ],
+          ),
         ),
       ),
     );

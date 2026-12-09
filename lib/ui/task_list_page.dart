@@ -25,9 +25,11 @@ class TaskListPage extends StatelessWidget {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1220),
+            constraints: const BoxConstraints(
+              maxWidth: TaskspaceTheme.maxContainerWidth,
+            ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 30, 28, 24),
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
               child: TaskWorkspaceView(
                 assignedToMe: assignedToMe,
                 projectId: projectId,
@@ -129,31 +131,90 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
 
   Future<void> _saveCurrentView(BuildContext context) async {
     final controller = TextEditingController();
-    final name = await showDialog<String?>(
+    final formKey = GlobalKey<FormState>();
+    final activeFilterLabels = <String>[
+      'Layout: ${_viewMode.name}',
+      if (_searchQuery.isNotEmpty) 'Search: "${_searchController.text.trim()}"',
+      if (_statusFilter != null) 'Status: ${taskStatusLabel(_statusFilter!)}',
+      if (_priorityFilter != null)
+        'Priority: ${priorityLabel(_priorityFilter!)}',
+      if (_deadlineFilter != null)
+        'Deadline: ${deadlineFilterLabel(_deadlineFilter!)}',
+      if (_sortBy != 'default') 'Sort: ${taskSortLabel(_sortBy)}',
+    ];
+
+    final name = await showLeftSideSheet<String?>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Save current view'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 80,
-          decoration: const InputDecoration(
-            labelText: 'View name',
-            hintText: 'e.g. Urgent this week',
-            border: OutlineInputBorder(),
+      barrierLabel: 'Close save view',
+      builder: (sheetContext) => LeftSheetScaffold(
+        eyebrow: 'SAVED VIEWS',
+        title: 'Save current view',
+        subtitle:
+            'Store this layout, filter set, and sort order for quick reuse.',
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Form(
+              key: formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const EyebrowText('VIEW NAME'),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: controller,
+                    autofocus: true,
+                    maxLength: 80,
+                    decoration: const InputDecoration(
+                      labelText: 'View name',
+                      hintText: 'e.g. Urgent this week',
+                    ),
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) {
+                        return 'Enter a view name.';
+                      }
+                      return null;
+                    },
+                    onFieldSubmitted: (v) {
+                      if (formKey.currentState!.validate()) {
+                        Navigator.of(sheetContext).pop(v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  const EyebrowText('CAPTURED FILTERS'),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final label in activeFilterLabels)
+                        FlatPill(label: label),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
-          onSubmitted: (v) => Navigator.of(context).pop(v),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Save'),
-          ),
-        ],
+        footer: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            OutlinedButton(
+              onPressed: () => Navigator.of(sheetContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            const SizedBox(width: 10),
+            FilledButton(
+              onPressed: () {
+                if (!formKey.currentState!.validate()) return;
+                Navigator.of(sheetContext).pop(controller.text);
+              },
+              child: const Text('Save view'),
+            ),
+          ],
+        ),
       ),
     );
     controller.dispose();
@@ -206,7 +267,6 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
     final savedViews =
         ref.watch(savedViewsProvider).asData?.value ??
         const <SavedViewRecord>[];
-    final colors = Theme.of(context).colorScheme;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -218,30 +278,30 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    EyebrowText(widget.assignedToMe ? 'ASSIGNED' : 'TASKS'),
+                    const SizedBox(height: 6),
                     Text(
                       widget.assignedToMe ? 'My tasks' : 'All tasks',
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 4),
                     Text(
                       widget.assignedToMe
                           ? 'Work assigned to you in this workspace.'
-                          : 'Plan, prioritize, and keep your work moving.',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
+                          : 'Plan, prioritize, and track team deliverables.',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
                 ),
               ),
               FilledButton.icon(
                 onPressed: () => _openEditor(context),
-                icon: const Icon(Icons.add_rounded),
+                icon: const Icon(Icons.add_rounded, size: 17),
                 label: const Text('New task'),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
         ],
         if (savedViews.isNotEmpty) ...[
           SingleChildScrollView(
@@ -253,7 +313,10 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
                     padding: const EdgeInsets.only(right: 8),
                     child: InputChip(
                       selected: _activeSavedViewId == view.id,
-                      avatar: const Icon(Icons.bookmark_outline_rounded, size: 16),
+                      avatar: const Icon(
+                        Icons.bookmark_outline_rounded,
+                        size: 15,
+                      ),
                       label: Text(view.name),
                       onPressed: () => _applySavedView(view),
                       onDeleted: () => _deleteSavedView(view),
@@ -348,7 +411,7 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
                     children: [
                       const Text('No tasks match the current filters.'),
                       const SizedBox(height: 8),
-                      TextButton(
+                      OutlinedButton(
                         onPressed: _clearFilters,
                         child: const Text('Clear filters'),
                       ),
@@ -487,14 +550,12 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
     TaskRecord? task,
     String? initialStatus,
   }) async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => TaskEditorDialog(
-        task: task,
-        initialProjectId: widget.projectId,
-        initialStatus: initialStatus,
-        onSaved: () => invalidateWorkspaceData(ref),
-      ),
+    await showTaskEditorSheet(
+      context,
+      task: task,
+      initialProjectId: widget.projectId,
+      initialStatus: initialStatus,
+      onSaved: () => invalidateWorkspaceData(ref),
     );
   }
 
@@ -526,12 +587,17 @@ class _TaskWorkspaceViewState extends ConsumerState<TaskWorkspaceView> {
         title: const Text('Delete this task?'),
         content: Text('“${task.title}” will be removed from your lists.'),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton.tonal(
+          FilledButton(
             onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: context.palette.negative,
+              foregroundColor: Colors.white,
+              side: BorderSide(color: context.palette.negative),
+            ),
             child: const Text('Delete'),
           ),
         ],
@@ -602,10 +668,11 @@ class _Toolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final validAssignee = members.any((m) => m.userId == assigneeFilter)
         ? assigneeFilter
         : null;
-    final validProject = projects.any((p) => p.id == projectFilter)
+    final validProject = projects.any((pr) => pr.id == projectFilter)
         ? projectFilter
         : null;
     final validTag = tags.any((t) => t.id == tagFilter) ? tagFilter : null;
@@ -622,29 +689,29 @@ class _Toolbar extends StatelessWidget {
           segments: const [
             ButtonSegment(
               value: TaskViewMode.list,
-              icon: Icon(Icons.view_list_outlined, size: 17),
+              icon: Icon(Icons.view_list_outlined, size: 16),
               label: Text('List'),
             ),
             ButtonSegment(
               value: TaskViewMode.board,
-              icon: Icon(Icons.view_kanban_outlined, size: 17),
+              icon: Icon(Icons.view_kanban_outlined, size: 16),
               label: Text('Board'),
             ),
             ButtonSegment(
               value: TaskViewMode.table,
-              icon: Icon(Icons.table_rows_outlined, size: 17),
+              icon: Icon(Icons.table_rows_outlined, size: 16),
               label: Text('Table'),
             ),
           ],
         ),
         SizedBox(
-          width: 210,
+          width: 220,
           child: TextField(
             controller: searchController,
             onChanged: onSearchChanged,
             decoration: const InputDecoration(
               hintText: 'Search tasks…',
-              prefixIcon: Icon(Icons.search_rounded, size: 18),
+              prefixIcon: Icon(Icons.search_rounded, size: 17),
             ),
           ),
         ),
@@ -657,7 +724,7 @@ class _Toolbar extends StatelessWidget {
         _FilterDropdown(
           label: 'Priority',
           value: priorityFilter,
-          items: {for (final p in kPriorities) p: priorityLabel(p)},
+          items: {for (final pr in kPriorities) pr: priorityLabel(pr)},
           onChanged: onPriorityFilterChanged,
         ),
         _FilterDropdown(
@@ -677,7 +744,7 @@ class _Toolbar extends StatelessWidget {
           _FilterDropdown(
             label: 'Project',
             value: validProject,
-            items: {for (final p in projects) p.id: p.name},
+            items: {for (final pr in projects) pr.id: pr.name},
             onChanged: onProjectFilterChanged,
           ),
         if (tags.isNotEmpty)
@@ -688,21 +755,22 @@ class _Toolbar extends StatelessWidget {
             onChanged: onTagFilterChanged,
           ),
         Container(
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: context.palette.subtleSurface,
+            color: p.surface,
             borderRadius: BorderRadius.circular(TaskspaceTheme.controlRadius),
+            border: Border.all(color: p.border),
           ),
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
               value: sortBy,
               isDense: true,
-              borderRadius: BorderRadius.circular(TaskspaceTheme.controlRadius),
-              icon: Icon(
-                Icons.sort_rounded,
-                size: 17,
-                color: context.palette.textSecondary,
+              borderRadius: BorderRadius.circular(TaskspaceTheme.cardRadius),
+              icon: Icon(Icons.sort_rounded, size: 16, color: p.textSecondary),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: p.textPrimary,
+                fontWeight: FontWeight.w500,
               ),
               items: kTaskSortOptions
                   .map(
@@ -721,7 +789,7 @@ class _Toolbar extends StatelessWidget {
         if (hasFilters) ...[
           OutlinedButton.icon(
             onPressed: onSaveView,
-            icon: const Icon(Icons.bookmark_add_outlined, size: 17),
+            icon: const Icon(Icons.bookmark_add_outlined, size: 16),
             label: const Text('Save view'),
           ),
           TextButton(onPressed: onClearFilters, child: const Text('Clear')),
@@ -729,7 +797,7 @@ class _Toolbar extends StatelessWidget {
         if (showAddButton)
           FilledButton.icon(
             onPressed: onNewTask,
-            icon: const Icon(Icons.add_rounded, size: 18),
+            icon: const Icon(Icons.add_rounded, size: 17),
             label: const Text('New task'),
           ),
       ],
@@ -755,19 +823,20 @@ class _FilterDropdown extends StatelessWidget {
     final p = context.palette;
     final active = value != null;
     return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      height: 38,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: active ? p.tint(p.accent) : p.subtleSurface,
+        color: active ? p.subtleSurface : p.surface,
         borderRadius: BorderRadius.circular(TaskspaceTheme.controlRadius),
+        border: Border.all(color: active ? p.borderStrong : p.border),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String?>(
           value: value,
           isDense: true,
-          borderRadius: BorderRadius.circular(TaskspaceTheme.controlRadius),
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: active ? p.accent : p.textPrimary,
+          borderRadius: BorderRadius.circular(TaskspaceTheme.cardRadius),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: active ? p.textPrimary : p.textSecondary,
             fontWeight: active ? FontWeight.w600 : FontWeight.w500,
           ),
           hint: Text(label, style: Theme.of(context).textTheme.bodySmall),
@@ -813,22 +882,26 @@ class _TaskListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView.separated(
-      itemCount: items.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final task = items[index];
-        return _TaskTile(
-          task: task,
-          showProject: showProject,
-          canToggleComplete: canToggleComplete,
-          onToggleComplete: () => onToggleComplete(task),
-          onOpenDetail: () => onOpenDetail(task),
-          onEdit: () => onEdit(task),
-          onDuplicate: () => onDuplicate(task),
-          onDelete: () => onDelete(task),
-        );
-      },
+    final p = context.palette;
+    return FlatCard(
+      padding: EdgeInsets.zero,
+      child: ListView.separated(
+        itemCount: items.length,
+        separatorBuilder: (_, _) => Divider(height: 1, color: p.border),
+        itemBuilder: (context, index) {
+          final task = items[index];
+          return _TaskTile(
+            task: task,
+            showProject: showProject,
+            canToggleComplete: canToggleComplete,
+            onToggleComplete: () => onToggleComplete(task),
+            onOpenDetail: () => onOpenDetail(task),
+            onEdit: () => onEdit(task),
+            onDuplicate: () => onDuplicate(task),
+            onDelete: () => onDelete(task),
+          );
+        },
+      ),
     );
   }
 }
@@ -856,7 +929,7 @@ class _TaskBoardView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final p = context.palette;
     return ListView.separated(
       scrollDirection: Axis.horizontal,
       itemCount: kTaskStatuses.length,
@@ -872,15 +945,14 @@ class _TaskBoardView extends StatelessWidget {
           onAcceptWithDetails: (details) => onMoveStatus(details.data, status),
           builder: (context, candidateData, _) {
             final isHighlighted = candidateData.isNotEmpty;
-            final p = context.palette;
-            final colColor = taskStatusColor(p, status);
+            final colTone = taskStatusTone(p, status);
             return Container(
-              width: 280,
+              width: 288,
               decoration: BoxDecoration(
                 color: isHighlighted ? p.tint(p.accent) : p.subtleSurface,
                 borderRadius: BorderRadius.circular(TaskspaceTheme.cardRadius),
                 border: Border.all(
-                  color: isHighlighted ? p.accent : p.border,
+                  color: isHighlighted ? p.textPrimary : p.border,
                 ),
               ),
               padding: const EdgeInsets.all(12),
@@ -890,36 +962,47 @@ class _TaskBoardView extends StatelessWidget {
                   Row(
                     children: [
                       Container(
-                        width: 8,
-                        height: 8,
+                        width: 7,
+                        height: 7,
                         decoration: BoxDecoration(
-                          color: colColor,
-                          shape: BoxShape.circle,
+                          color: colTone.foreground,
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '${taskStatusLabel(status)} (${columnTasks.length})',
-                          style: Theme.of(context).textTheme.titleSmall,
+                          taskStatusLabel(status).toUpperCase(),
+                          style: TaskspaceTheme.eyebrowStyle(
+                            context,
+                            color: p.textSecondary,
+                          ),
                         ),
                       ),
+                      Text(
+                        '${columnTasks.length}',
+                        style: TaskspaceTheme.monoStyle(
+                          context,
+                          fontSize: 11.5,
+                          color: p.textMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         tooltip: 'Add task to ${taskStatusLabel(status)}',
                         onPressed: () => onAddInStatus(status),
-                        icon: const Icon(Icons.add_rounded, size: 18),
+                        icon: const Icon(Icons.add_rounded, size: 17),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Expanded(
                     child: columnTasks.isEmpty
                         ? Center(
                             child: Text(
                               'Drop tasks here',
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: colors.onSurfaceVariant),
+                              style: Theme.of(context).textTheme.bodySmall,
                             ),
                           )
                         : ListView.separated(
@@ -939,12 +1022,14 @@ class _TaskBoardView extends StatelessWidget {
                               return Draggable<TaskRecord>(
                                 data: task,
                                 feedback: Material(
-                                  elevation: 6,
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: SizedBox(width: 252, child: card),
+                                  elevation: 2,
+                                  borderRadius: BorderRadius.circular(
+                                    TaskspaceTheme.cardRadius,
+                                  ),
+                                  child: SizedBox(width: 260, child: card),
                                 ),
                                 childWhenDragging: Opacity(
-                                  opacity: 0.4,
+                                  opacity: 0.35,
                                   child: card,
                                 ),
                                 child: card,
@@ -981,101 +1066,91 @@ class _BoardTaskCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onOpenDetail,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-          child: Column(
+    final p = context.palette;
+    return FlatCard(
+      onTap: onOpenDetail,
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      task.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        decoration: task.status == 'completed'
-                            ? TextDecoration.lineThrough
-                            : null,
-                      ),
-                    ),
-                  ),
-                  PopupMenuButton<String>(
-                    padding: EdgeInsets.zero,
-                    iconSize: 18,
-                    tooltip: 'Task actions',
-                    onSelected: (action) {
-                      if (action == 'edit') onEdit();
-                      if (action == 'duplicate') onDuplicate();
-                      if (action == 'delete') onDelete();
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'edit', child: Text('Edit')),
-                      PopupMenuItem(
-                        value: 'duplicate',
-                        child: Text('Duplicate'),
-                      ),
-                      PopupMenuItem(value: 'delete', child: Text('Delete')),
-                    ],
-                  ),
-                ],
-              ),
-              if (task.description.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  task.description,
+              Expanded(
+                child: Text(
+                  task.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w500,
+                    decoration: task.status == 'completed'
+                        ? TextDecoration.lineThrough
+                        : null,
                   ),
                 ),
-              ],
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 5,
-                children: [
-                  FlatPill(
-                    label: priorityLabel(task.priority),
-                    color: priorityColor(context.palette, task.priority),
-                  ),
-                  if (showProject && task.projectName != null)
-                    FlatPill(label: task.projectName!),
-                  if (task.dueAt != null)
-                    FlatPill(
-                      label: MaterialLocalizations.of(
-                        context,
-                      ).formatShortDate(task.dueAt!),
-                      color: task.isOverdue ? context.palette.negative : null,
-                    ),
-                  if (task.subtaskTotal > 0)
-                    FlatPill(
-                      label: '${task.subtaskCompleted}/${task.subtaskTotal}',
-                      icon: Icons.check_box_outlined,
-                    ),
-                  if (task.commentCount > 0)
-                    FlatPill(
-                      label: '${task.commentCount}',
-                      icon: Icons.chat_bubble_outline_rounded,
-                    ),
-                  for (var i = 0; i < task.tags.length; i++)
-                    FlatPill(
-                      label: '#${task.tags[i].name}',
-                      color: parseTagColor(task.tags[i].color, i),
-                    ),
+              ),
+              PopupMenuButton<String>(
+                padding: EdgeInsets.zero,
+                iconSize: 17,
+                tooltip: 'Task actions',
+                onSelected: (action) {
+                  if (action == 'edit') onEdit();
+                  if (action == 'duplicate') onDuplicate();
+                  if (action == 'delete') onDelete();
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('Edit')),
+                  PopupMenuItem(value: 'duplicate', child: Text('Duplicate')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete')),
                 ],
               ),
             ],
           ),
-        ),
+          if (task.description.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              task.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 5,
+            children: [
+              FlatPill(
+                label: priorityLabel(task.priority),
+                tone: priorityTone(p, task.priority),
+              ),
+              if (showProject && task.projectName != null)
+                FlatPill(label: task.projectName!),
+              if (task.dueAt != null)
+                FlatPill(
+                  label: MaterialLocalizations.of(
+                    context,
+                  ).formatShortDate(task.dueAt!),
+                  tone: task.isOverdue ? p.errorTone : p.neutralTone,
+                ),
+              if (task.subtaskTotal > 0)
+                FlatPill(
+                  label: '${task.subtaskCompleted}/${task.subtaskTotal}',
+                  icon: Icons.check_box_outlined,
+                ),
+              if (task.commentCount > 0)
+                FlatPill(
+                  label: '${task.commentCount}',
+                  icon: Icons.chat_bubble_outline_rounded,
+                ),
+              for (var i = 0; i < task.tags.length; i++)
+                FlatPill(
+                  label: '#${task.tags[i].name}',
+                  color: parseTagColor(task.tags[i].color, i),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1100,22 +1175,23 @@ class _TaskTableView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final localizations = MaterialLocalizations.of(context);
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    return FlatCard(
+      padding: EdgeInsets.zero,
       child: SingleChildScrollView(
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: DataTable(
             showCheckboxColumn: false,
             columns: [
-              const DataColumn(label: Text('Task')),
-              const DataColumn(label: Text('Status')),
-              const DataColumn(label: Text('Priority')),
-              if (showProject) const DataColumn(label: Text('Project')),
-              const DataColumn(label: Text('Assignees')),
-              const DataColumn(label: Text('Subtasks')),
-              const DataColumn(label: Text('Due date')),
+              const DataColumn(label: Text('TASK')),
+              const DataColumn(label: Text('STATUS')),
+              const DataColumn(label: Text('PRIORITY')),
+              if (showProject) const DataColumn(label: Text('PROJECT')),
+              const DataColumn(label: Text('ASSIGNEES')),
+              const DataColumn(label: Text('SUBTASKS')),
+              const DataColumn(label: Text('DUE DATE')),
             ],
             rows: items.map((task) {
               return DataRow(
@@ -1139,12 +1215,10 @@ class _TaskTableView extends StatelessWidget {
                               task.status == 'completed'
                                   ? Icons.check_circle_rounded
                                   : Icons.radio_button_unchecked_rounded,
-                              size: 19,
+                              size: 18,
                               color: task.status == 'completed'
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
+                                  ? p.positive
+                                  : p.textMuted,
                             ),
                           ),
                           const SizedBox(width: 6),
@@ -1183,7 +1257,12 @@ class _TaskTableView extends StatelessWidget {
                       ),
                     ),
                   ),
-                  DataCell(Text(priorityLabel(task.priority))),
+                  DataCell(
+                    FlatPill(
+                      label: priorityLabel(task.priority),
+                      tone: priorityTone(p, task.priority),
+                    ),
+                  ),
                   if (showProject) DataCell(Text(task.projectName ?? '—')),
                   DataCell(
                     Text(
@@ -1197,6 +1276,11 @@ class _TaskTableView extends StatelessWidget {
                       task.subtaskTotal == 0
                           ? '—'
                           : '${task.subtaskCompleted}/${task.subtaskTotal}',
+                      style: TaskspaceTheme.monoStyle(
+                        context,
+                        fontSize: 12,
+                        color: p.textSecondary,
+                      ),
                     ),
                   ),
                   DataCell(
@@ -1204,12 +1288,14 @@ class _TaskTableView extends StatelessWidget {
                       task.dueAt == null
                           ? '—'
                           : localizations.formatMediumDate(task.dueAt!),
-                      style: task.isOverdue
-                          ? TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                              fontWeight: FontWeight.w600,
-                            )
-                          : null,
+                      style: TaskspaceTheme.monoStyle(
+                        context,
+                        fontSize: 12,
+                        fontWeight: task.isOverdue
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: task.isOverdue ? p.negative : p.textSecondary,
+                      ),
                     ),
                   ),
                 ],
@@ -1245,103 +1331,115 @@ class _TaskTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Card(
-      child: ListTile(
-        onTap: onOpenDetail,
-        contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
-        horizontalTitleGap: 12,
-        leading: IconButton(
-          tooltip: task.status == 'completed'
-              ? 'Mark as To Do'
-              : 'Mark as completed',
-          onPressed: canToggleComplete ? onToggleComplete : null,
-          icon: Icon(
-            task.status == 'completed'
-                ? Icons.check_circle_rounded
-                : task.status == 'in_progress'
-                ? Icons.play_circle_outline_rounded
-                : Icons.radio_button_unchecked_rounded,
-            color: task.status == 'completed'
-                ? colors.primary
-                : colors.onSurfaceVariant,
-          ),
-        ),
-        title: Text(
-          task.title,
-          style: TextStyle(
-            decoration: task.status == 'completed'
-                ? TextDecoration.lineThrough
-                : null,
-          ),
-        ),
-        subtitle: Column(
+    final p = context.palette;
+    return InkWell(
+      onTap: onOpenDetail,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (task.description.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                task.description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: task.status == 'completed'
+                  ? 'Mark as To Do'
+                  : 'Mark as completed',
+              onPressed: canToggleComplete ? onToggleComplete : null,
+              icon: Icon(
+                task.status == 'completed'
+                    ? Icons.check_circle_rounded
+                    : task.status == 'in_progress'
+                    ? Icons.play_circle_outline_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                size: 19,
+                color: task.status == 'completed' ? p.positive : p.textMuted,
               ),
-            ],
-            const SizedBox(height: 7),
-            Wrap(
-              spacing: 6,
-              runSpacing: 5,
-              children: [
-                FlatPill(
-                  label: taskStatusLabel(task.status),
-                  color: taskStatusColor(context.palette, task.status),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    task.title,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                      decoration: task.status == 'completed'
+                          ? TextDecoration.lineThrough
+                          : null,
+                    ),
+                  ),
+                  if (task.description.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      task.description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 5,
+                    children: [
+                      FlatPill(
+                        label: taskStatusLabel(task.status),
+                        tone: taskStatusTone(p, task.status),
+                      ),
+                      FlatPill(
+                        label: priorityLabel(task.priority),
+                        tone: priorityTone(p, task.priority),
+                      ),
+                      if (showProject && task.projectName != null)
+                        FlatPill(label: task.projectName!),
+                      if (task.assigneeNames.isNotEmpty)
+                        FlatPill(label: task.assigneeNames.join(', ')),
+                      if (task.dueAt != null)
+                        FlatPill(
+                          label:
+                              'Due ${MaterialLocalizations.of(context).formatMediumDate(task.dueAt!)}',
+                          tone: task.isOverdue ? p.errorTone : p.neutralTone,
+                        ),
+                      if (task.subtaskTotal > 0)
+                        FlatPill(
+                          label:
+                              '${task.subtaskCompleted}/${task.subtaskTotal}',
+                          icon: Icons.check_box_outlined,
+                        ),
+                      if (task.commentCount > 0)
+                        FlatPill(
+                          label: '${task.commentCount}',
+                          icon: Icons.chat_bubble_outline_rounded,
+                        ),
+                      for (var i = 0; i < task.tags.length; i++)
+                        FlatPill(
+                          label: '#${task.tags[i].name}',
+                          color: parseTagColor(task.tags[i].color, i),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuButton<String>(
+              tooltip: 'Task actions',
+              onSelected: (action) {
+                if (action == 'detail') onOpenDetail();
+                if (action == 'edit') onEdit();
+                if (action == 'duplicate') onDuplicate();
+                if (action == 'delete') onDelete();
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(value: 'detail', child: Text('View details')),
+                PopupMenuItem(value: 'edit', child: Text('Edit task')),
+                PopupMenuItem(
+                  value: 'duplicate',
+                  child: Text('Duplicate task'),
                 ),
-                FlatPill(
-                  label: priorityLabel(task.priority),
-                  color: priorityColor(context.palette, task.priority),
-                ),
-                if (showProject && task.projectName != null)
-                  FlatPill(label: task.projectName!),
-                if (task.assigneeNames.isNotEmpty)
-                  FlatPill(label: task.assigneeNames.join(', ')),
-                if (task.dueAt != null)
-                  FlatPill(
-                    label:
-                        'Due ${MaterialLocalizations.of(context).formatMediumDate(task.dueAt!)}',
-                    color: task.isOverdue ? context.palette.negative : null,
-                  ),
-                if (task.subtaskTotal > 0)
-                  FlatPill(
-                    label:
-                        '${task.subtaskCompleted}/${task.subtaskTotal}',
-                    icon: Icons.check_box_outlined,
-                  ),
-                if (task.commentCount > 0)
-                  FlatPill(
-                    label: '${task.commentCount}',
-                    icon: Icons.chat_bubble_outline_rounded,
-                  ),
-                for (var i = 0; i < task.tags.length; i++)
-                  FlatPill(
-                    label: '#${task.tags[i].name}',
-                    color: parseTagColor(task.tags[i].color, i),
-                  ),
+                PopupMenuItem(value: 'delete', child: Text('Delete task')),
               ],
             ),
-          ],
-        ),
-        trailing: PopupMenuButton<String>(
-          tooltip: 'Task actions',
-          onSelected: (action) {
-            if (action == 'detail') onOpenDetail();
-            if (action == 'edit') onEdit();
-            if (action == 'duplicate') onDuplicate();
-            if (action == 'delete') onDelete();
-          },
-          itemBuilder: (context) => const [
-            PopupMenuItem(value: 'detail', child: Text('View details')),
-            PopupMenuItem(value: 'edit', child: Text('Edit task')),
-            PopupMenuItem(value: 'duplicate', child: Text('Duplicate task')),
-            PopupMenuItem(value: 'delete', child: Text('Delete task')),
           ],
         ),
       ),
@@ -1356,28 +1454,34 @@ class _EmptyTasks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
     return Center(
-      child: FlatCard(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            FlatIconBadge(icon: Icons.inbox_outlined, color: p.accent),
-            const SizedBox(height: 14),
-            Text('No tasks yet', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 6),
-            Text(
-              'Add a task to get your work out of your head and into the plan.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: onCreate,
-              icon: const Icon(Icons.add_rounded, size: 19),
-              label: const Text('New task'),
-            ),
-          ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: FlatCard(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const FlatIconBadge(icon: Icons.inbox_outlined),
+              const SizedBox(height: 14),
+              Text(
+                'No tasks yet',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Add a task to track work, assignees, and deadlines in this workspace.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: onCreate,
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('New task'),
+              ),
+            ],
+          ),
         ),
       ),
     );
